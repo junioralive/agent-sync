@@ -15,19 +15,20 @@ if [ -f "$HOME/.local/bin/agent-sync" ] && grep -q "agent-sync launcher" "$HOME/
   rm -f "$HOME/.local/bin/agent-sync"
 fi
 
-# The SessionStart hook entry.
+# The Claude Code hook entries (SessionStart and Stop).
 "$PY" - "$HOME/.claude/settings.json" <<'PY'
 import json, sys
 from pathlib import Path
 path = Path(sys.argv[1])
 if path.exists():
     s = json.loads(path.read_text())
-    groups = s.get("hooks", {}).get("SessionStart", [])
-    for g in groups:
-        g["hooks"] = [h for h in g.get("hooks", []) if not any(k in h.get("command", "") for k in ('/bin/agent-sync" sync', '/bin/tandem" sync'))]
-    groups[:] = [g for g in groups if g.get("hooks")]
-    if not groups:
-        s.get("hooks", {}).pop("SessionStart", None)
+    for event in ("SessionStart", "Stop"):
+        groups = s.get("hooks", {}).get(event, [])
+        for g in groups:
+            g["hooks"] = [h for h in g.get("hooks", []) if not any(k in h.get("command", "") for k in ('/bin/agent-sync" sync', '/bin/tandem" sync'))]
+        groups[:] = [g for g in groups if g.get("hooks")]
+        if not groups:
+            s.get("hooks", {}).pop(event, None)
     if "hooks" in s and not s["hooks"]:
         s.pop("hooks")
     path.write_text(json.dumps(s, indent=2) + "\n")

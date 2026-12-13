@@ -1205,6 +1205,30 @@ class WindowsTests(unittest.TestCase):
 
 
 
+class ReplacedCopyTests(unittest.TestCase):
+    """agent-sync: a Codex copy agent-sync replaced is still known as a copy of its Claude chat."""
+    def test_extra_records_are_read_and_codex_list_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / "external_agent_session_imports.json").write_text(json.dumps(
+                {"records": [{"imported_thread_id": "new", "source_path": "/c/a.jsonl"}]}))
+            extra = home / "replaced.json"
+            extra.write_text(json.dumps({"records": [
+                {"imported_thread_id": "old", "source_path": "/c/a.jsonl"},
+                {"imported_thread_id": "new", "source_path": "/c/stale.jsonl"}]}))
+            old_env = os.environ.get("LEFTOFF_EXTRA_ORIGIN")
+            os.environ["LEFTOFF_EXTRA_ORIGIN"] = str(extra)
+            try:
+                origin = cr._load_claude_origin(home)
+            finally:
+                if old_env is None:
+                    os.environ.pop("LEFTOFF_EXTRA_ORIGIN")
+                else:
+                    os.environ["LEFTOFF_EXTRA_ORIGIN"] = old_env
+            self.assertEqual(origin["old"]["source_path"], "/c/a.jsonl")
+            self.assertEqual(origin["new"]["source_path"], "/c/a.jsonl")
+
+
 class OpenSessionTests(unittest.TestCase):
     """agent-sync: never write into a chat Claude has open."""
 

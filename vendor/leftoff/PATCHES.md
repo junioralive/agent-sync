@@ -21,6 +21,14 @@ Changed places are marked `agent-sync patch` in `leftoff.py`.
 6. **Open chats are never written.** A session a Claude process has open (`--resume=<id>` or
    `--session-id <id>`) is skipped and retried at the next sync, for both rewrites and appends.
 
+7. **Replaced Codex copies stay recognised.** When agent-sync gives Codex a fresh copy of a chat,
+   it removes the old copy from Codex's import list and keeps that record in a file of its own
+   (`LEFTOFF_EXTRA_ORIGIN`). leftoff reads both, so the old copy is never mistaken for a new
+   Codex chat and copied into Claude a second time.
+
+8. **Open chats are detected on Windows too.** Upstream skips the check there; this version reads
+   the running processes' command lines with PowerShell, so a chat open in Claude is never written.
+
 Tests for the changed behaviour are in `tests/test_leftoff.py`; 11 upstream tests were updated
 from "a new session" to "the same session". Only `leftoff.py` is vendored, so the upstream tests of
 leftoff's own installer and Claude plugin packaging (`InstallerTests`, `PluginTests`) are left out.

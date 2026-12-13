@@ -405,9 +405,14 @@ def split_header(text: str) -> tuple[str, str]:
 
 
 def _load_claude_origin(codex_home: Path) -> dict[str, dict]:
-    data = read_json(codex_home / "external_agent_session_imports.json")
+    records = read_json(codex_home / "external_agent_session_imports.json").get("records", [])
+    # agent-sync patch: copies Codex no longer lists because agent-sync replaced them with a fresh
+    # copy are still copies of a Claude chat. Codex's own list wins where both name a thread.
+    extra = os.environ.get("LEFTOFF_EXTRA_ORIGIN")
+    if extra:
+        records = list(read_json(Path(extra)).get("records", [])) + list(records)
     return {r["imported_thread_id"]: r
-            for r in data.get("records", []) if isinstance(r, dict) and r.get("imported_thread_id")}
+            for r in records if isinstance(r, dict) and r.get("imported_thread_id")}
 
 
 def _bare_title(title: str) -> str:
@@ -648,10 +653,15 @@ CONTINUED_MARKER = "[Continued in {where} on {date}. The messages below were wri
 
 def _session_is_open(session_id: str) -> bool:
     """True if a Claude process has this session open (desktop or CLI pass --resume=<id>)."""
+    # agent-sync patch: on Windows, read the command lines through PowerShell instead of `ps`.
     if WINDOWS:
-        return False
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+               "Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }"]
+    else:
+        cmd = ["ps", "-axo", "command"]
     try:
-        out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     except (OSError, subprocess.SubprocessError):
         return True  # cannot tell: play safe
     pat = re.compile(r"--(?:resume|session-id)[= ]" + re.escape(session_id) + r"(?![\w-])")

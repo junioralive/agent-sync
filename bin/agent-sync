@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-sync: keep Codex and Claude Code chats in sync, both ways, on your own Mac.
+"""agent-sync: keep Codex and Claude Code chats in sync, both ways, on your own computer (macOS or Windows).
 
 Directions
   Codex -> Claude : a patched copy of leftoff (vendor/leftoff) writes each Codex chat as a native
@@ -27,7 +27,6 @@ Usage: agent-sync [sync|status|to-claude|to-codex|skills|instructions] [--quiet]
 """
 from __future__ import annotations
 
-import fcntl
 import fnmatch
 import json
 from datetime import datetime
@@ -41,6 +40,10 @@ from pathlib import Path
 VERSION = "0.1.0"
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "lib"))
+import oscompat as OS  # noqa: E402  (macOS / Windows differences)
+
+OS.quiet_subprocesses()
 LEFTOFF = ROOT / "vendor" / "leftoff" / "leftoff.py"
 RPC = ROOT / "lib" / "codex_rpc.py"
 DASHBOARD = ROOT / "lib" / "dashboard" / "server.py"
@@ -52,13 +55,15 @@ LOG = STATE_DIR / "agent-sync.log"
 LEFTOFF_STATE = STATE_DIR / "leftoff-imports.json"
 UPSTREAM_LEFTOFF_STATE = HOME / ".local/state/leftoff/imports.json"
 LEDGER = CODEX / "external_agent_session_imports.json"
+REPLACED = STATE_DIR / "codex-replaced-imports.json"  # Codex copies agent-sync replaced with fresh ones
 PY = sys.executable or "python3"
 
 DEFAULT_CONFIG = {
     "skills": False,          # share skills between ~/.claude/skills and ~/.agents/skills (symlinks)
     "instructions": False,    # mirror global CLAUDE.md <-> ~/.codex/AGENTS.md (marked blocks)
     "skip_skills": [],        # skill folder names or patterns never linked, e.g. "caveman*"
-    "quiet_minutes": 10,      # leave Claude chats touched this recently for the next run
+    "quiet_minutes": 2,       # leave Claude chats touched this recently for the next run
+    "auto_sidebar": False,    # add new chats to the Claude desktop sidebar by themselves (opens each once)
 }
 # Codex's own built-in skills, which mean nothing to Claude.
 SKILL_SKIP_ALWAYS = {"codex-primary-runtime", "hatch-pet", ".system"}
@@ -108,7 +113,7 @@ def to_claude(dry_run: bool) -> None:
         LEFTOFF_STATE.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(UPSTREAM_LEFTOFF_STATE, LEFTOFF_STATE)
     env = dict(os.environ, PYTHONUTF8="1", LEFTOFF_STATE=str(LEFTOFF_STATE),
-               LEFTOFF_SUPERSEDED_DIR=str(STATE_DIR / "superseded"))
+               LEFTOFF_SUPERSEDED_DIR=str(STATE_DIR / "superseded"), LEFTOFF_EXTRA_ORIGIN=str(REPLACED))
     r = subprocess.run([PY, str(LEFTOFF), "sync"], capture_output=True, text=True, env=env)
     out = (r.stdout.strip() or r.stderr.strip()).splitlines()
     log(f"to-claude: {out[-1] if out else 'no output'} (rc={r.returncode})")
@@ -246,6 +251,23 @@ def codex_is_behind(path: Path, rec: dict) -> bool:
     return False
 
 
+def codex_twin_mirrored(thread_id: str) -> bool:
+    """True once every reply written in Codex's copy has been added to the Claude chat: leftoff's
+    record of the copy's rollout matches the file as it is now."""
+    sources = read_json(LEFTOFF_STATE).get("__sources__", {})
+    keys = [k for k in sources if thread_id in k]
+    if not keys:
+        return False
+    for k in keys:
+        try:
+            st = Path(k).stat()
+        except OSError:
+            return False
+        if sources[k] != [st.st_mtime_ns, st.st_size]:
+            return False
+    return True
+
+
 TITLE_PREFIXES = ("⬡ ChatGPT: ", "⬡ Codex: ")
 
 
@@ -261,7 +283,7 @@ def claude_candidates() -> tuple[list[dict], dict]:
     ledger = {r.get("source_path"): r for r in read_json(LEDGER).get("records", []) if isinstance(r, dict)}
     copies = _leftoff_copies()
     now = time.time()
-    picked, why = [], {"unchanged": 0, "leftoff_copy": 0, "recent": 0, "empty": 0, "codex_has_replies": 0}
+    picked, why = [], {"unchanged": 0, "leftoff_copy": 0, "recent": 0, "empty": 0, "fresh_copy": 0, "codex_replies_pending": 0}
     for path in sorted((CLAUDE / "projects").glob("*/*.jsonl")):
         try:
             st = path.stat()
@@ -272,12 +294,18 @@ def claude_candidates() -> tuple[list[dict], dict]:
             why["unchanged"] += 1
             continue
         sid = path.stem
-        if rec and rec.get("imported_thread_id") and codex_twin_has_own_turns(rec["imported_thread_id"]):
-            if codex_is_behind(path, rec):
-                why["codex_has_replies"] += 1  # Codex won't take more; Codex's new turns still reach this chat
-            else:
+        refresh = None
+        twin = (rec or {}).get("imported_thread_id")
+        if twin and codex_twin_has_own_turns(twin):
+            # Codex takes no more updates for a copy someone replied in. Once those replies are in
+            # this chat, Codex gets a fresh copy of the whole conversation and the old one is archived.
+            if not codex_is_behind(path, rec):
                 why["unchanged"] += 1  # only Codex's own replies were added here; Codex has them
-            continue
+                continue
+            if not codex_twin_mirrored(twin):
+                why["codex_replies_pending"] += 1  # Codex replies not in this chat yet (open in Claude?)
+                continue
+            refresh = twin
         if _is_unused_copy(path, copies.get(sid)):
             why["leftoff_copy"] += 1  # a Codex thread's copy that nobody has continued in Claude
             continue
@@ -290,8 +318,33 @@ def claude_candidates() -> tuple[list[dict], dict]:
             continue
         if not cwd or not os.path.isdir(cwd):
             cwd = str(HOME)
-        picked.append({"path": str(path), "cwd": cwd, "title": codex_title(title or "")})
+        item = {"path": str(path), "cwd": cwd, "title": codex_title(title or "")}
+        if refresh:
+            item["refresh"] = refresh
+            why["fresh_copy"] += 1
+        picked.append(item)
     return picked, why
+
+
+def codex_rpc(method: str, params: dict, timeout: int = 120, drain: int = 0) -> subprocess.CompletedProcess:
+    env = dict(os.environ, RPC_TIMEOUT=str(timeout), RPC_DRAIN=str(drain))
+    return subprocess.run([PY, str(RPC), "--spawn", method, json.dumps(params)],
+                          capture_output=True, text=True, env=env, cwd=OS.TMP)
+
+
+def _write_ledger(data: dict) -> None:
+    tmp = LEDGER.with_name(LEDGER.name + ".agent-sync.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, LEDGER)
+
+
+def _backup_ledger() -> None:
+    """Copy Codex's import list before agent-sync changes it (newest 30 kept)."""
+    d = STATE_DIR / "codex-ledger-backups"
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(LEDGER, d / f"{time.strftime('%Y%m%d-%H%M%S')}.json")
+    for old in sorted(d.glob("*.json"))[:-30]:
+        old.unlink()
 
 
 def to_codex(dry_run: bool) -> None:
@@ -299,31 +352,58 @@ def to_codex(dry_run: bool) -> None:
     log(f"to-codex: {len(picked)} to import; skipped {why}")
     if not picked or dry_run:
         for p in picked:
-            log(f"  would import: {p['title']!r} ({p['path']})")
+            log(f"  would {'make a fresh copy of' if p.get('refresh') else 'import'}: {p['title']!r} ({p['path']})")
         return
+    refresh = {p["path"]: p["refresh"] for p in picked if p.get("refresh")}
+    removed = {}
+    if refresh:
+        # Codex only makes a new copy of a chat it has no record of: drop the record of the stale copy.
+        _backup_ledger()
+        data = read_json(LEDGER)
+        keep = []
+        for r in data.get("records", []):
+            (removed.__setitem__(r["source_path"], r) if r.get("source_path") in refresh else keep.append(r))
+        # Remember the old copies first, so leftoff still knows they are copies of these Claude chats.
+        kept = read_json(REPLACED)
+        kept.setdefault("records", []).extend(removed.values())
+        REPLACED.write_text(json.dumps(kept, indent=2), encoding="utf-8")
+        data["records"] = keep
+        _write_ledger(data)
+    sessions = [{k: v for k, v in p.items() if k != "refresh"} for p in picked]
     params = {"migrationItems": [{"itemType": "SESSIONS", "description": "agent-sync: Claude Code sessions",
-                                  "cwd": None, "details": {"sessions": picked}}],
+                                  "cwd": None, "details": {"sessions": sessions}}],
               "source": "agent-sync"}
-    env = dict(os.environ, RPC_TIMEOUT="1800", RPC_DRAIN="900")
-    r = subprocess.run([PY, str(RPC), "--spawn", "externalAgentConfig/import", json.dumps(params)],
-                       capture_output=True, text=True, env=env, cwd="/tmp")
+    r = codex_rpc("externalAgentConfig/import", params, timeout=1800, drain=900)
     done = [l for l in r.stderr.splitlines() if "import/completed" in l]
+    ok = set()
     if done:
         res = json.loads(done[-1])["params"]["itemTypeResults"][0]
+        ok = {s.get("source") for s in res["successes"]}
         log(f"to-codex: imported {len(res['successes'])}, failed {len(res['failures'])}")
         for fail in res["failures"]:
             log(f"  failure: {json.dumps(fail)[:400]}")
     else:
         log(f"to-codex: no completion event (rc={r.returncode}) {r.stderr[-400:]!r}")
+    for path, old in refresh.items():
+        if path in ok:
+            a = codex_rpc("thread/archive", {"threadId": old}, drain=2)
+            log(f"to-codex: fresh copy of {Path(path).stem} in Codex; old copy {old} "
+                f"{'archived' if a.returncode == 0 else 'left in place (archive failed)'}")
+        elif path in removed:  # the new copy was not made: put the old record back
+            data = read_json(LEDGER)
+            if not any(x.get("source_path") == path for x in data.get("records", [])):
+                data.setdefault("records", []).append(removed[path])
+                _write_ledger(data)
+            log(f"to-codex: fresh copy of {Path(path).stem} failed; kept the old one")
 
 
 # ------------------------------------------------------------------ skills
 def _link(src: Path, dst: Path, dry_run: bool) -> bool:
-    if dst.exists() or dst.is_symlink():
+    if dst.exists() or OS.is_link(dst):
         return False
     if not dry_run:
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.symlink_to(src, target_is_directory=True)
+        OS.link_dir(src, dst)
     log(f"skills: link {dst} -> {src}")
     return True
 
@@ -346,7 +426,7 @@ def sync_skills(dry_run: bool) -> None:
             n += _link(d.resolve(), claude_skills / name, dry_run)
     # Claude -> Codex (via ~/.agents/skills), only Claude's own skills
     for d in sorted(claude_skills.glob("*")) if claude_skills.is_dir() else []:
-        if d.is_symlink() or not (d / "SKILL.md").exists() or _skip_skill(d.name):
+        if OS.is_link(d) or not (d / "SKILL.md").exists() or _skip_skill(d.name):
             continue
         if (CODEX / "skills" / d.name).exists() or (agents_skills / d.name).exists():
             continue
@@ -427,11 +507,11 @@ def open_in(target: str, arg: str) -> int:
     claude_id, codex_id = _resolve(arg)
     if target == "claude":
         sid = claude_id or arg
-        subprocess.run(["open", f"claude://resume?session={sid}"])
+        OS.open_url(f"claude://resume?session={sid}")
         log(f"opened Claude desktop session for {sid} (terminal alternative: claude --resume {sid})")
     else:
         tid = codex_id or arg
-        subprocess.run(["open", f"codex://threads/{tid}"])
+        OS.open_url(f"codex://threads/{tid}")
         log(f"opened Codex thread {tid} (terminal alternative: codex resume {tid})")
     return 0
 
@@ -480,7 +560,7 @@ def list_chats(term: str = "") -> int:
 
 
 # ------------------------------------------------------------------ desktop import by folder
-DESKTOP_SESSIONS = HOME / "Library/Application Support/Claude/claude-code-sessions"
+DESKTOP_SESSIONS = OS.claude_app_dir(HOME) / "claude-code-sessions"
 
 
 def _in_desktop(sid: str) -> bool:
@@ -519,10 +599,59 @@ def import_folder(folder: str, dry_run: bool) -> int:
         if dry_run:
             print(f"would import: {sid} ({cwd})")
             continue
-        subprocess.run(["open", f"claude://resume?session={sid}"])
+        OS.open_url(f"claude://resume?session={sid}")
         log(f"desktop import: {sid} ({cwd})")
         time.sleep(3)  # let the app finish one import before the next
     return 0
+
+
+# ------------------------------------------------------------------ new chats into the Claude sidebar
+SIDEBAR_STATE = STATE_DIR / "auto-sidebar.json"
+SIDEBAR_PER_RUN = 5
+
+
+def _claude_app_running() -> bool:
+    return OS.app_running("Claude")
+
+
+def auto_sidebar(dry_run: bool) -> None:
+    """Add chats that appear after this setting is turned on to the Claude desktop sidebar, using the
+    app's own resume link (the Claude window opens each one once). Older chats are left as they are."""
+    sessions = {p.stem: p for p in (CLAUDE / "projects").glob("*/*.jsonl")}
+    state = read_json(SIDEBAR_STATE)
+    if "seen" not in state:
+        if not dry_run:
+            SIDEBAR_STATE.parent.mkdir(parents=True, exist_ok=True)
+            SIDEBAR_STATE.write_text(json.dumps({"since": time.time(), "seen": sorted(sessions)}), encoding="utf-8")
+        log(f"auto-sidebar: on; chats that appear from now on are added ({len(sessions)} existing left as they are)")
+        return
+    seen = set(state["seen"])
+    if not _claude_app_running():
+        return  # only while the Claude app is open; new chats wait until then
+    lo, now, added = _leftoff(), time.time(), 0
+    for sid, path in sorted(sessions.items(), key=lambda kv: kv[1].stat().st_mtime):
+        if sid in seen:
+            continue
+        if _in_desktop(sid):
+            seen.add(sid)
+            continue
+        if now - path.stat().st_mtime < QUIET_MINUTES * 60 or lo._session_is_open(sid):
+            continue  # still being written, or open somewhere: next run
+        if not _session_summary(path)[3]:
+            continue  # no messages yet
+        if added >= SIDEBAR_PER_RUN:
+            break
+        if dry_run:
+            log(f"auto-sidebar: would add {sid}")
+        else:
+            OS.open_url(f"claude://resume?session={sid}")
+            time.sleep(3)  # let the app finish one before the next
+            log(f"added to Claude sidebar: {sid}")
+        seen.add(sid)
+        added += 1
+    if not dry_run:
+        state["seen"] = sorted(seen)
+        SIDEBAR_STATE.write_text(json.dumps(state), encoding="utf-8")
 
 
 # ------------------------------------------------------------------ status
@@ -547,7 +676,10 @@ def main() -> int:
     dry = "--dry-run" in flags
     cmd = args[0] if args else "sync"
     if cmd == "dashboard":
-        os.execv(PY, [PY, str(DASHBOARD)] + (["--open"] if "--no-open" not in flags else []))
+        dash = [PY, str(DASHBOARD)] + (["--open"] if "--no-open" not in flags else [])
+        if OS.WINDOWS:  # execv there starts a separate process and returns to the prompt
+            return subprocess.call(dash)
+        os.execv(PY, dash)
     if cmd == "version":
         print(f"agent-sync {VERSION}")
         return 0
@@ -566,9 +698,7 @@ def main() -> int:
         return 0
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with open(STATE_DIR / "sync.lock", "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if not OS.try_lock(lock):
             log("another agent-sync run holds the lock; exiting")
             return 0
         if cmd in ("sync", "to-claude"):
@@ -579,6 +709,8 @@ def main() -> int:
             sync_skills(dry)
         if cmd == "instructions" or (cmd == "sync" and CONFIG["instructions"]):
             sync_instructions(dry)
+        if cmd == "sync" and CONFIG["auto_sidebar"]:
+            auto_sidebar(dry)
     return 0
 
 

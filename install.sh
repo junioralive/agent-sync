@@ -4,16 +4,18 @@
 #   ./install.sh                      sync chats both ways (the default)
 #   ./install.sh --with-skills        also share skills between Claude Code and Codex (symlinks)
 #   ./install.sh --with-instructions  also mirror ~/.claude/CLAUDE.md <-> ~/.codex/AGENTS.md
-#   ./install.sh --no-schedule        no background sync every 15 minutes (launchd)
-#   ./install.sh --no-hook            no sync when a Claude Code session starts
+#   ./install.sh --auto-sidebar       also add new chats to the Claude desktop sidebar by themselves
+#   ./install.sh --no-schedule        no background sync every 2 minutes (launchd)
+#   ./install.sh --no-hook            no sync when a Claude Code session starts or replies
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
-SKILLS="" INSTRUCTIONS="" SCHEDULE=1 HOOK=1
+SKILLS="" INSTRUCTIONS="" AUTOSIDEBAR="" SCHEDULE=1 HOOK=1
 for arg in "$@"; do
   case "$arg" in
     --with-skills) SKILLS=true ;;
     --with-instructions) INSTRUCTIONS=true ;;
+    --auto-sidebar) AUTOSIDEBAR=true ;;
     --no-schedule) SCHEDULE=0 ;;
     --no-hook) HOOK=0 ;;
     -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -52,19 +54,24 @@ STATE="$HOME/.local/state/agent-sync"
 mkdir -p "$STATE" "$HOME/.config/agent-sync" "$HOME/.local/bin"
 
 # Settings: created with the chosen options; on a reinstall only the options given change.
-"$PY" - "$HOME/.config/agent-sync/config.json" "$SKILLS" "$INSTRUCTIONS" <<'PY'
+"$PY" - "$HOME/.config/agent-sync/config.json" "$SKILLS" "$INSTRUCTIONS" "$AUTOSIDEBAR" <<'PY'
 import json, sys
 from pathlib import Path
-path, skills, instructions = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-cfg = {"skills": False, "instructions": False, "skip_skills": [], "quiet_minutes": 10}
+path, skills, instructions, auto_sidebar = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+cfg = {"skills": False, "instructions": False, "skip_skills": [], "quiet_minutes": 2, "auto_sidebar": False}
 if path.exists():
     cfg.update(json.loads(path.read_text()))
+    if cfg.get("quiet_minutes") == 10:  # the old default: new messages now sync within minutes
+        cfg["quiet_minutes"] = 2
 if skills:
     cfg["skills"] = True
 if instructions:
     cfg["instructions"] = True
+if auto_sidebar:
+    cfg["auto_sidebar"] = True
 path.write_text(json.dumps(cfg, indent=2) + "\n")
-print(f"  Settings: {path} (skills {'on' if cfg['skills'] else 'off'}, instructions {'on' if cfg['instructions'] else 'off'})")
+on = lambda k: "on" if cfg.get(k) else "off"
+print(f"  Settings: {path} (skills {on('skills')}, instructions {on('instructions')}, new chats into Claude sidebar {on('auto_sidebar')})")
 PY
 
 # The command: a small wrapper, so the right Python runs it whatever `python3` is.
@@ -76,7 +83,7 @@ EOF
 chmod +x "$HOME/.local/bin/agent-sync"
 echo "  Command: ~/.local/bin/agent-sync"
 
-# Sync when a Claude Code session starts (runs in the background, never delays the session).
+# Sync when a Claude Code session starts and after each reply (in the background, never delays Claude).
 if [ "$HOOK" = 1 ]; then
   "$PY" - "$HOME/.claude/settings.json" "\"$PY\" \"$REPO/bin/agent-sync\" sync --quiet" <<'PY'
 import json, shutil, sys
@@ -86,18 +93,20 @@ settings = json.loads(path.read_text()) if path.exists() else {}
 backup = path.with_name(path.name + ".agent-sync.bak")
 if path.exists() and not backup.exists():
     shutil.copy2(path, backup)
-groups = settings.setdefault("hooks", {}).setdefault("SessionStart", [])
-for g in groups:  # drop an older agent-sync entry (another path or Python), keep everything else
-    g["hooks"] = [h for h in g.get("hooks", []) if not any(k in h.get("command", "") for k in ('/bin/agent-sync" sync', '/bin/tandem" sync'))]
-groups[:] = [g for g in groups if g.get("hooks")]
-groups.append({"hooks": [{"type": "command", "command": command, "async": True}]})
+# Sync when a session starts and after every Claude reply ("Stop"), in the background.
+for event in ("SessionStart", "Stop"):
+    groups = settings.setdefault("hooks", {}).setdefault(event, [])
+    for g in groups:  # drop an older agent-sync entry (another path or Python), keep everything else
+        g["hooks"] = [h for h in g.get("hooks", []) if not any(k in h.get("command", "") for k in ('/bin/agent-sync" sync', '/bin/tandem" sync'))]
+    groups[:] = [g for g in groups if g.get("hooks")]
+    groups.append({"hooks": [{"type": "command", "command": command, "async": True}]})
 path.parent.mkdir(parents=True, exist_ok=True)
 path.write_text(json.dumps(settings, indent=2) + "\n")
-print(f"  Claude Code hook: sync on session start ({path}; backup {backup.name})")
+print(f"  Claude Code hooks: sync when a session starts and after each reply ({path}; backup {backup.name})")
 PY
 fi
 
-# Background sync every 15 minutes.
+# Background sync every 2 minutes (a run with nothing to do takes well under a second).
 PLIST="$HOME/Library/LaunchAgents/local.agent-sync.plist"
 launchctl bootout "gui/$(id -u)/local.agent-sync" 2>/dev/null || true
 if [ "$SCHEDULE" = 1 ]; then
@@ -117,7 +126,7 @@ if [ "$SCHEDULE" = 1 ]; then
   <key>ProgramArguments</key>
   <array><string>$PY</string><string>$REPO/bin/agent-sync</string><string>sync</string><string>--quiet</string></array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>$BINPATH</string></dict>
-  <key>StartInterval</key><integer>900</integer>
+  <key>StartInterval</key><integer>120</integer>
   <key>RunAtLoad</key><true/>
   <key>Nice</key><integer>10</integer>
   <key>LowPriorityIO</key><true/>
@@ -127,7 +136,7 @@ if [ "$SCHEDULE" = 1 ]; then
 </plist>
 EOF
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
-  echo "  Background sync: every 15 minutes, first run now ($PLIST)"
+  echo "  Background sync: every 2 minutes, first run now ($PLIST)"
 else
   rm -f "$PLIST"
 fi

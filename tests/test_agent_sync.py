@@ -94,6 +94,168 @@ class CodexBehindTests(unittest.TestCase):
         self.assertTrue(T.codex_is_behind(p, self.rec))
 
 
+class FreshCopyTests(unittest.TestCase):
+    """Codex gets a fresh copy only after every reply written in Codex reached the Claude chat."""
+    def setUp(self):
+        self.rollout = Path(TMP.name) / "codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-abc-thread.jsonl"
+        self.rollout.parent.mkdir(parents=True, exist_ok=True)
+        self.rollout.write_text('{"type":"turn_context"}\n')
+
+    def record(self, stamp):
+        T.LEFTOFF_STATE.parent.mkdir(parents=True, exist_ok=True)
+        T.LEFTOFF_STATE.write_text(json.dumps({"__sources__": {str(self.rollout): stamp}}))
+
+    def test_replies_already_in_claude(self):
+        st = self.rollout.stat()
+        self.record([st.st_mtime_ns, st.st_size])
+        self.assertTrue(T.codex_twin_mirrored("abc-thread"))
+
+    def test_new_reply_not_copied_yet(self):
+        st = self.rollout.stat()
+        self.record([st.st_mtime_ns, st.st_size])
+        with self.rollout.open("a") as f:
+            f.write('{"type":"response_item"}\n')
+        self.assertFalse(T.codex_twin_mirrored("abc-thread"))
+
+    def test_never_copied(self):
+        self.record([])
+        T.LEFTOFF_STATE.write_text(json.dumps({"__sources__": {}}))
+        self.assertFalse(T.codex_twin_mirrored("abc-thread"))
+
+
+class AutoSidebarTests(unittest.TestCase):
+    """New chats go into the Claude sidebar; chats that existed when the setting was turned on do not."""
+    def setUp(self):
+        self.dir = Path(TMP.name) / "claude/projects/-sidebar"
+        T.SIDEBAR_STATE.unlink(missing_ok=True)
+
+    def run_sync(self):
+        from unittest import mock
+        opened = []
+        with mock.patch.object(T, "_claude_app_running", return_value=True), \
+                mock.patch.object(T, "_in_desktop", return_value=False), \
+                mock.patch.object(T.time, "sleep"), \
+                mock.patch.object(T._leftoff(), "_session_is_open", return_value=False), \
+                mock.patch.object(T.subprocess, "run", side_effect=lambda a, **k: opened.append(a[1])):
+            T.auto_sidebar(dry_run=False)
+        return opened
+
+    def test_existing_chats_are_left_alone_and_new_ones_added(self):
+        old = write_session(self.dir / "old-chat.jsonl", [user("hello"), assistant("hi")])
+        os.utime(old, (1, 1))
+        self.assertEqual(self.run_sync(), [])  # first run only records what exists
+        new = write_session(self.dir / "new-chat.jsonl", [user("next"), assistant("ok")])
+        os.utime(new, (1, 1))
+        self.assertEqual(self.run_sync(), ["claude://resume?session=new-chat"])
+        self.assertEqual(self.run_sync(), [])  # added once only
+
+
+class RpcClientTests(unittest.TestCase):
+    def test_a_quiet_server_cannot_hang_the_reader(self):
+        R = load("codex_rpc", ROOT / "lib" / "codex_rpc.py")
+        import subprocess, time as _t
+        p = subprocess.Popen(["sleep", "5"], stdout=subprocess.PIPE)
+        try:
+            start = _t.time()
+            self.assertIsNone(R.Lines(p.stdout).read(_t.time() + 0.3))
+            self.assertLess(_t.time() - start, 2)
+        finally:
+            p.kill(); p.wait(); p.stdout.close()
+
+
+class WindowsInstallerTests(unittest.TestCase):
+    """The parts of the Windows installer that do not need Windows itself."""
+    def setUp(self):
+        self.W = load("install_windows", ROOT / "lib" / "install_windows.py")
+        self.dir = Path(tempfile.mkdtemp(dir=TMP.name))
+
+    def test_hooks_added_once_and_removed_with_other_hooks_kept(self):
+        settings = self.dir / "settings.json"
+        mine = {"type": "command", "command": "other-tool"}
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [mine]}]}, "model": "x"}))
+        cmd = '"C:/Python314/pythonw.exe" "C:/Users/a/agent-sync/bin/agent-sync" sync --quiet'
+        self.W.add_hooks(settings, cmd)
+        self.W.add_hooks(settings, cmd)  # installing again does not add a second entry
+        s = json.loads(settings.read_text())
+        self.assertEqual(sum(h["command"] == cmd for g in s["hooks"]["Stop"] for h in g["hooks"]), 1)
+        self.assertEqual(len(s["hooks"]["SessionStart"]), 1)
+        self.assertTrue((self.dir / "settings.json.agent-sync.bak").exists())
+        self.W.remove_hooks(settings)
+        s = json.loads(settings.read_text())
+        self.assertEqual(s["hooks"], {"Stop": [{"hooks": [mine]}]})
+        self.assertEqual(s["model"], "x")
+
+    def test_path_entry_added_once_and_removed(self):
+        folder = Path("C:/Users/a/.local/bin")
+        added = self.W.path_with("C:/Windows;C:/Tools", folder)
+        self.assertTrue(added.endswith(str(folder)))
+        self.assertIsNone(self.W.path_with(added, folder))
+        self.assertEqual(self.W.path_without(added, folder), "C:/Windows;C:/Tools")
+        self.assertIsNone(self.W.path_without("C:/Windows", folder))
+
+    def test_task_runs_every_two_minutes_without_window_and_on_battery(self):
+        from datetime import datetime
+        import xml.etree.ElementTree as ET
+        xml = self.W.task_xml(Path("C:/Py/pythonw.exe"), Path("C:/a & b/bin/agent-sync"), Path("C:/a & b"),
+                              "PC\\me", datetime(2026, 12, 13, 10, 0))
+        ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        root = ET.fromstring(xml.split("?>", 1)[1])  # also proves the XML is well formed
+        self.assertEqual(root.find(".//t:Interval", ns).text, "PT2M")
+        self.assertEqual(root.find(".//t:Command", ns).text, "C:/Py/pythonw.exe")
+        self.assertEqual(root.find(".//t:Arguments", ns).text, '"C:/a & b/bin/agent-sync" sync --quiet')
+        self.assertEqual(root.find(".//t:DisallowStartIfOnBatteries", ns).text, "false")
+        self.assertEqual(root.find(".//t:MultipleInstancesPolicy", ns).text, "IgnoreNew")
+
+    def test_config_keeps_existing_choices(self):
+        cfg = self.dir / "config.json"
+        cfg.write_text(json.dumps({"skills": True, "skip_skills": ["x*"]}))
+        out = self.W.write_config(cfg, skills=False, instructions=False, auto_sidebar=True)
+        self.assertEqual((out["skills"], out["auto_sidebar"], out["skip_skills"]), (True, True, ["x*"]))
+
+    def test_shim_runs_the_script_with_all_arguments(self):
+        shim = self.dir / "agent-sync.cmd"
+        self.W.write_shim(shim, Path("C:/Py/python.exe"), Path("C:/a/bin/agent-sync"))
+        text = shim.read_bytes().decode()
+        self.assertIn('"C:/Py/python.exe" "C:/a/bin/agent-sync" %*', text)
+        self.assertIn("\r\n", text)
+        self.assertIn("agent-sync launcher", text)  # how uninstall recognises its own file
+
+
+class OsCompatTests(unittest.TestCase):
+    def setUp(self):
+        self.O = load("oscompat_t", ROOT / "lib" / "oscompat.py")
+
+    def test_claude_app_folder_per_system(self):
+        from unittest import mock
+        home = Path("/home/me")
+        with mock.patch.object(self.O, "WINDOWS", True), mock.patch.dict(os.environ, {"APPDATA": "C:/Users/me/AppData/Roaming"}):
+            self.assertEqual(self.O.claude_app_dir(home), Path("C:/Users/me/AppData/Roaming/Claude"))
+        with mock.patch.object(self.O, "WINDOWS", False), mock.patch.object(self.O, "MAC", True):
+            self.assertEqual(self.O.claude_app_dir(home), home / "Library/Application Support/Claude")
+
+    def test_lock_is_exclusive(self):
+        f1 = open(Path(TMP.name) / "t.lock", "a")
+        f2 = open(Path(TMP.name) / "t.lock", "a")
+        try:
+            self.assertTrue(self.O.try_lock(f1))
+            import subprocess
+            code = "import sys; sys.path.insert(0, sys.argv[1]); import oscompat; f=open(sys.argv[2],'a'); sys.exit(0 if oscompat.try_lock(f) else 3)"
+            r = subprocess.run([sys.executable, "-c", code, str(ROOT / "lib"), str(Path(TMP.name) / "t.lock")])
+            self.assertEqual(r.returncode, 3)  # a second process cannot take it
+        finally:
+            f1.close(); f2.close()
+
+    def test_windows_tab_list_is_read(self):
+        from unittest import mock
+        out = "\nClaude.exe                   4242 Console    1    210,000 K\n"
+        with mock.patch.object(self.O, "WINDOWS", True), \
+                mock.patch.object(self.O.subprocess, "run", return_value=mock.Mock(stdout=out)):
+            self.assertTrue(self.O.app_running("Claude"))
+        with mock.patch.object(self.O, "WINDOWS", True), \
+                mock.patch.object(self.O.subprocess, "run", return_value=mock.Mock(stdout="INFO: No tasks are running")):
+            self.assertFalse(self.O.app_running("Claude"))
+
+
 class TitleTests(unittest.TestCase):
     def test_chat_that_started_in_codex(self):
         self.assertEqual(T.codex_title("⬡ ChatGPT: Weather app"), "Weather app · continued in Claude")

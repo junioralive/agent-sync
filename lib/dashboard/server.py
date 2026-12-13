@@ -30,7 +30,7 @@ _loader.exec_module(AS)
 
 HOME = Path.home()
 CLAUDE, CODEX = AS.CLAUDE, AS.CODEX
-DESKTOP_SESSIONS = HOME / "Library/Application Support/Claude/claude-code-sessions"
+DESKTOP_SESSIONS = AS.OS.claude_app_dir(HOME) / "claude-code-sessions"
 
 
 def _load_token():
@@ -64,6 +64,8 @@ APP_BUNDLES = {"claude": ["/Applications/Claude.app"],
 def app_icon(which: str) -> bytes | None:
     """The app's own icon, read from the installed app (no logos ship with this tool)."""
     import plistlib
+    if not AS.OS.MAC:
+        return None  # elsewhere the dashboard shows a coloured dot instead
     out = ICON_DIR / f"{which}.png"
     for bundle in APP_BUNDLES.get(which, []):
         b = Path(bundle)
@@ -104,6 +106,8 @@ def friendly_log(lines: list[str], titles: dict[str, str]) -> list[dict]:
             text = f"Shared {r.group(1)} new skill{'s' if r.group(1) != '1' else ''}"
         elif msg.startswith(("dashboard: sent to Codex: ", "dashboard: error", "dashboard: failed")):
             text, kind = msg.split(": ", 1)[1].capitalize(), "codex"
+        elif (r := re.match(r"to-codex: fresh copy of ([0-9a-f-]{36})", msg)):
+            text, kind = f"Gave Codex an up-to-date copy of “{titles.get(r.group(1), 'a chat')}”; the old one is archived", "codex"
         elif re.match(r"to-claude: .*rc=[1-9]", msg) or "no completion event" in msg:
             text, kind = "A sync step did not finish; it will retry", "warn"
         if text:
@@ -126,6 +130,8 @@ def _summarize(path: Path) -> dict:
         return hit[1]
     title = first_user = cwd = moved = None
     last = ""
+    last_marked = False        # the newest message was added by agent-sync (from Codex)
+    reply_synthetic = False    # the newest reply was not written by a Claude model
     msgs = 0
     with open(path, "rb") as f:
         for raw in f:
@@ -146,8 +152,11 @@ def _summarize(path: Path) -> dict:
             if is_msg:
                 msgs += 1
                 m = TS_RE.search(raw) or re.search(rb'"timestamp": "([^"]+)"', raw)
-                if m:
-                    last = max(last, m.group(1).decode())
+                if m and m.group(1).decode() >= last:
+                    last = m.group(1).decode()
+                    last_marked = b'"agentSync"' in raw or b'"tandem"' in raw
+                if b'"type":"assistant"' in raw or b'"type": "assistant"' in raw:
+                    reply_synthetic = b'"model":"<synthetic>"' in raw or b'"model": "<synthetic>"' in raw
                 if first_user is None and (b'"type":"user"' in raw or b'"type": "user"' in raw):
                     try:
                         rec = json.loads(raw)
@@ -163,7 +172,7 @@ def _summarize(path: Path) -> dict:
     if not last:
         last = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(st.st_mtime))
     out = {"title": title or first_user or "(untitled)", "cwd": cwd or str(HOME), "last": last, "messages": msgs,
-           "moved": bool(moved)}
+           "moved": bool(moved), "lastMarked": last_marked, "replySynthetic": reply_synthetic, "mtime_ns": st.st_mtime_ns, "mtime": st.st_mtime}
     _summary_cache[str(path)] = (key, out)
     return out
 
@@ -190,6 +199,16 @@ def _desktop_index() -> dict[str, dict]:
 
 
 PREFIXES = (("⬡ ChatGPT: ", "ChatGPT Work"), ("⬡ Codex: ", "Codex"))
+UUID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+
+
+def _codex_archived() -> set[str]:
+    """Codex threads moved out of the Codex sidebar (archived). Codex keeps them in archived_sessions."""
+    out = set()
+    for f in (CODEX / "archived_sessions").glob("rollout-*.jsonl*"):
+        if (m := UUID_RE.findall(f.name)):
+            out.add(m[-1])
+    return out
 
 
 def inventory() -> dict:
@@ -198,6 +217,7 @@ def inventory() -> dict:
               if cid != "__sources__" and isinstance(v, dict) and v.get("session_id")}
     ledger = {r.get("source_path"): r for r in AS.read_json(AS.LEDGER).get("records", []) if isinstance(r, dict)}
     desktop = _desktop_index()
+    archived = _codex_archived()
     items = []
     for path in (CLAUDE / "projects").glob("*/*.jsonl"):
         try:
@@ -223,14 +243,32 @@ def inventory() -> dict:
             for pre, _label in PREFIXES:
                 if title.startswith(pre):
                     title, source = title[len(pre):], "Continued from Codex"
+        started = "codex" if origin == "codex" or source == "Continued from Codex" else "claude"
+        # Messages agent-sync added carry its marker. In a chat copied from Codex, Codex's replies are
+        # written as <synthetic>; in a Claude chat that model only marks Claude Code's own notices.
+        from_codex = meta["lastMarked"] or (origin == "codex" and meta["replySynthetic"])
+        last_in = "codex" if from_codex else "claude"
+        rec = ledger.get(str(path)) or {}
+        replied = bool(origin == "claude" and codex_id and AS.codex_is_behind(path, rec) and _twin_replied(codex_id))
+        if origin == "codex":
+            status = "synced"
+        elif not codex_id:
+            status = "pending" if time.time() - meta["mtime"] < AS.QUIET_MINUTES * 60 else "claudeOnly"
+        elif replied:
+            status = "pending"  # the next sync gives Codex a fresh, complete copy
+        elif int(rec.get("source_modified_at") or 0) != meta["mtime_ns"] and AS.codex_is_behind(path, rec):
+            status = "pending"
+        else:
+            status = "synced"
         items.append({
             "id": sid, "path": str(path), "title": title, "source": source, "origin": origin,
+            "startedIn": started, "lastIn": last_in, "status": status,
             "cwd": meta["cwd"], "folder": Path(meta["cwd"]).name or "~", "last": meta["last"],
             "codexId": codex_id, "inCodex": bool(codex_id), "inClaude": True,
             "inDesktop": bool(dk), "desktopId": dk["localId"] if dk else None,
+            "inCodexSidebar": bool(codex_id) and codex_id not in archived,
             "continued": origin == "claude" or entry.get("mode") == "append",
-            "codexReplied": bool(origin == "claude" and codex_id and AS.codex_is_behind(path, ledger.get(str(path)) or {})
-                                 and _twin_replied(codex_id)),
+            "codexReplied": replied,
         })
     items.sort(key=lambda i: i["last"], reverse=True)
     log_tail = AS.LOG.read_text(encoding="utf-8").splitlines()[-400:] if AS.LOG.exists() else []
@@ -305,7 +343,7 @@ def job_to_desktop(ids: list[str], dry: bool) -> dict:
             elif dry:
                 _say(job, f"would add to Claude sidebar: {sid}")
             else:
-                subprocess.run(["open", f"claude://resume?session={sid}"])
+                AS.OS.open_url(f"claude://resume?session={sid}")
                 time.sleep(3)
                 ok = sid in _desktop_index()
                 _say(job, f"{'added to Claude sidebar' if ok else 'sent to Claude sidebar'}: {sid}")
@@ -314,33 +352,43 @@ def job_to_desktop(ids: list[str], dry: bool) -> dict:
     return job
 
 
+def _rpc(method: str, params: dict, spawn: bool = False, timeout: str = "60") -> subprocess.CompletedProcess:
+    env = dict(os.environ, RPC_TIMEOUT=timeout, RPC_DRAIN="900" if spawn else "5")
+    return subprocess.run([PY, str(AS.RPC)] + (["--spawn"] if spawn else []) + [method, json.dumps(params)],
+                          capture_output=True, text=True, env=env, cwd=AS.OS.TMP)
+
+
 def job_to_codex(ids: list[str], dry: bool) -> dict:
+    """Put chats in the Codex sidebar: import the ones Codex does not have, unarchive archived ones."""
     inv = {i["id"]: i for i in inventory()["items"]}
-    picked = [inv[s] for s in ids if s in inv and inv[s]["origin"] == "claude" and not inv[s]["inCodex"]]
-    job = _job("to-codex", len(picked))
+    new = [inv[s] for s in ids if s in inv and not inv[s]["codexId"]]
+    hidden = [inv[s] for s in ids if s in inv and inv[s]["codexId"] and not inv[s]["inCodexSidebar"]]
+    job = _job("to-codex", len(new) + len(hidden))
 
     def work():
         for s in ids:
             if s not in inv:
                 _say(job, f"unknown chat {s}")
-            elif inv[s]["origin"] == "codex":
-                _say(job, f"already from Codex: {inv[s]['title']}")
-            elif inv[s]["inCodex"]:
-                _say(job, f"already in Codex: {inv[s]['title']}")
-        if not picked:
-            return
+            elif inv[s]["inCodexSidebar"]:
+                _say(job, f"already in the Codex sidebar: {inv[s]['title']}")
         if dry:
-            for p in picked:
-                _say(job, f"would send to Codex: {p['title']}")
-            job["done"] = len(picked)
+            for p in new + hidden:
+                _say(job, f"would add to the Codex sidebar: {p['title']}")
+            job["done"] = len(new) + len(hidden)
+            return
+        for p in hidden:
+            r = _rpc("thread/unarchive", {"threadId": p["codexId"]})
+            if r.returncode != 0:  # Codex app not running: ask a fresh app-server instead
+                r = _rpc("thread/unarchive", {"threadId": p["codexId"]}, spawn=True)
+            _say(job, f"{'added to the Codex sidebar' if r.returncode == 0 else 'could not unarchive'}: {p['title']}")
+            job["done"] += 1
+        if not new:
             return
         sessions = [{"path": p["path"], "cwd": p["cwd"] if os.path.isdir(p["cwd"]) else str(HOME),
-                     "title": p["title"]} for p in picked]
+                     "title": AS.codex_title(p["title"])} for p in new]
         params = {"migrationItems": [{"itemType": "SESSIONS", "description": "agent-sync dashboard",
                                       "cwd": None, "details": {"sessions": sessions}}], "source": "agent-sync"}
-        env = dict(os.environ, RPC_TIMEOUT="1800", RPC_DRAIN="900")
-        r = subprocess.run([PY, str(ROOT / "bin" / "codex_rpc.py"), "--spawn", "externalAgentConfig/import",
-                            json.dumps(params)], capture_output=True, text=True, env=env, cwd="/tmp")
+        r = _rpc("externalAgentConfig/import", params, spawn=True, timeout="1800")
         done = [ln for ln in r.stderr.splitlines() if "import/completed" in ln]
         if not done:
             _say(job, f"Codex import gave no result (rc={r.returncode})")
@@ -350,7 +398,7 @@ def job_to_codex(ids: list[str], dry: bool) -> dict:
             _say(job, f"sent to Codex: {s.get('title')}")
         for f in res["failures"]:
             _say(job, f"failed: {json.dumps(f)[:200]}")
-        job["done"] = len(picked)
+        job["done"] += len(new)
     _run(job, work)
     return job
 
@@ -367,7 +415,7 @@ def open_in(target: str, sid: str) -> str:
         if not item["codexId"]:
             raise ValueError("this chat is not in Codex yet")
         url = f"codex://threads/{item['codexId']}"
-    subprocess.run(["open", url])
+    AS.OS.open_url(url)
     return url
 
 
@@ -408,6 +456,8 @@ class Handler(BaseHTTPRequestHandler):
                              "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
             self.end_headers()
             return self.wfile.write(html.encode())
+        if self.path == "/logo.svg":
+            return self._send(200, (ROOT / "assets" / "logo-mark.svg").read_bytes(), "image/svg+xml")
         if self.path in ("/icon/claude.png", "/icon/codex.png"):
             data = app_icon(self.path.split("/")[-1][:-4])
             if data is None:
@@ -463,14 +513,14 @@ def main() -> None:
                 url = f"http://127.0.0.1:{port}/"
                 print(f"agent-sync dashboard is already running: {url}", flush=True)
                 if "--open" in sys.argv:
-                    subprocess.run(["open", url])
+                    AS.OS.open_url(url)
                 return
     if srv is None:
         sys.exit(f"agent-sync dashboard: ports {PORT}-{PORT + 9} are all in use; set AGENT_SYNC_PORT")
     url = f"http://127.0.0.1:{port}/"
     print(f"agent-sync dashboard: {url}  (Ctrl+C to stop)", flush=True)
     if "--open" in sys.argv:
-        subprocess.run(["open", url])
+        AS.OS.open_url(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
