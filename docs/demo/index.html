@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app" content="agent-sync-dashboard">
+<title>agent-sync · live demo</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="../assets/logo-mark.svg">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #171716; --panel: #1f1f1d; --card: #262624; --card-hover: #2d2d2b; --line: #33332f; --line-soft: #2a2a27;
+    --text: #ecebe6; --muted: #a3a29b; --faint: #75746d;
+    --claude: #d97757; --claude-soft: rgba(217,119,87,.13);
+    --codex: #8fb4ff; --codex-soft: rgba(143,180,255,.12);
+    --ok: #7cc47f; --ok-soft: rgba(124,196,127,.12);
+    --warn: #e5b45a; --warn-soft: rgba(229,180,90,.13);
+    --radius: 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; display: flex; flex-direction: column; overflow: hidden; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--codex); outline-offset: 2px; }
+
+  /* Title bar: one slim, translucent toolbar, like a native Mac window */
+  header {
+    position: relative; z-index: 5; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px;
+    height: 52px; padding: 0 14px 0 18px; flex: none;
+    background: linear-gradient(180deg, rgba(42,42,40,.92), rgba(33,33,31,.92));
+    backdrop-filter: saturate(170%) blur(24px); -webkit-backdrop-filter: saturate(170%) blur(24px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 1px 0 rgba(0,0,0,.55), 0 8px 24px -12px rgba(0,0,0,.6);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .mark {
+    width: 26px; height: 26px; border-radius: 7px; flex: none; display: grid; place-items: center;
+    background: linear-gradient(160deg, #3a3a37, #222220);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.05), 0 1px 2px rgba(0,0,0,.5);
+  }
+  .brand-name { font-weight: 600; font-size: 13.5px; letter-spacing: -.01em; white-space: nowrap; }
+
+  /* Activity viewer: the sync state in the middle of the toolbar */
+  .viewer {
+    display: flex; align-items: center; gap: 9px; height: 30px; min-width: 300px; max-width: 420px; padding: 0 12px;
+    border-radius: 8px; background: rgba(0,0,0,.28); color: var(--muted); font-size: 12.5px; white-space: nowrap;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,.45), 0 1px 0 rgba(255,255,255,.05);
+  }
+  .viewer .v-name { color: var(--text); font-weight: 550; }
+  .viewer .v-sep { width: 1px; height: 13px; background: rgba(255,255,255,.1); }
+  .viewer #syncText { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+  .viewer .v-count { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .pulse { display: grid; place-items: center; color: var(--ok); flex: none; }
+  .pulse .ico-busy { display: none; }
+  .pulse.busy { color: var(--muted); }
+  .pulse.busy .ico-ok { display: none; }
+  .pulse.busy .ico-busy { display: block; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+  .search { position: relative; width: 220px; min-width: 120px; flex: 0 1 220px; }
+  .search input {
+    width: 100%; height: 28px; background: rgba(255,255,255,.06); border: 0; border-radius: 7px;
+    padding: 0 38px 0 28px; outline: none; font-size: 12.5px; transition: background .15s, box-shadow .15s;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+  }
+  .search input::placeholder { color: var(--faint); }
+  .search input:focus { background: rgba(255,255,255,.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14), 0 0 0 3px rgba(143,180,255,.22); }
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+  .search kbd {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%); pointer-events: none;
+    font: 500 10.5px/1 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--faint);
+    padding: 3px 5px; border-radius: 4px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.07);
+  }
+  .search input:focus ~ kbd, .search input:not(:placeholder-shown) ~ kbd { opacity: 0; }
+
+  .tb-btn {
+    height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 7px;
+    padding: 0 9px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 550; white-space: nowrap;
+    transition: background .15s, color .15s, transform .1s;
+  }
+  .tb-btn:hover { background: rgba(255,255,255,.07); color: var(--text); }
+  .tb-btn:active { transform: translateY(.5px); background: rgba(255,255,255,.1); }
+  .tb-btn[aria-expanded="true"] { background: rgba(255,255,255,.1); color: var(--text); }
+  .tb-btn.icon { width: 30px; padding: 0; }
+  .tb-btn.raised {
+    color: var(--text); padding: 0 12px;
+    background: linear-gradient(180deg, #4a4a46, #3b3b38);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 0 0 .5px rgba(0,0,0,.6), 0 1px 2px rgba(0,0,0,.4);
+  }
+  .tb-btn.raised:hover { background: linear-gradient(180deg, #52524e, #42423f); }
+  .tb-btn:disabled { opacity: .5; cursor: default; transform: none; }
+
+  .btn { white-space: nowrap; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 13px; font-weight: 550; transition: background .15s, border-color .15s; display: inline-flex; align-items: center; gap: 7px; }
+  .btn:hover { background: var(--card-hover); }
+  .btn.primary { background: var(--text); color: #171716; border-color: var(--text); }
+  .btn.primary:hover { background: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+
+  /* Scope bar: quiet filter tabs under the toolbar, like Finder's */
+  .toolbar { display: flex; align-items: center; padding: 10px 22px 2px; flex: none; }
+  .seg { display: flex; gap: 2px; flex-wrap: wrap; }
+  .seg button {
+    border: 0; background: transparent; border-radius: 6px; padding: 4px 10px; height: 26px; color: var(--muted);
+    font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background .15s, color .15s;
+  }
+  .seg button:hover { color: var(--text); background: rgba(255,255,255,.04); }
+  .seg button[aria-pressed="true"] { color: var(--text); background: rgba(255,255,255,.09); box-shadow: inset 0 1px 0 rgba(255,255,255,.05); }
+  .seg .n { color: var(--faint); margin-left: 6px; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+  .seg button[aria-pressed="true"] .n { color: var(--muted); }
+  .seg .warn-n { color: var(--warn); }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 10px 22px 18px; }
+  .col {
+    min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--panel); border-radius: var(--radius);
+    box-shadow: inset 0 0 0 1px var(--line-soft); transition: box-shadow .15s;
+  }
+  .col-head { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line-soft); flex: none; }
+  .col-head img, .col-head .ph { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+  .col-title { font-weight: 600; font-size: 14px; }
+  .col-count { margin-left: auto; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .col-body { overflow-y: auto; flex: 1; padding: 4px 8px 16px; }
+  .col.drop-ok { box-shadow: inset 0 0 0 2px var(--accent); }
+  .col.drop-ok::after {
+    content: attr(data-drop); position: absolute; inset: 56px 10px 10px; border: 1.5px dashed var(--accent); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; pointer-events: none;
+    background: color-mix(in srgb, var(--panel) 88%, transparent); font-weight: 600; font-size: 14px;
+  }
+  #codexCol { --accent: var(--codex); } #claudeCol { --accent: var(--claude); }
+
+  .folder-head {
+    display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-top: 6px; border-radius: 7px;
+    color: var(--muted); font-size: 12.5px; user-select: none; cursor: pointer;
+  }
+  .folder-head:hover { background: rgba(255,255,255,.035); color: var(--text); }
+  .folder-head .chev { transition: transform .15s; width: 12px; flex: none; }
+  .folder.closed .chev { transform: rotate(-90deg); }
+  .folder.closed .chats { display: none; }
+  .folder-head .name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-head .count { color: var(--faint); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .folder-head .folder-act { margin-left: auto; opacity: 0; transition: opacity .12s; }
+  .folder-head:hover .folder-act, .folder-head:focus-within .folder-act { opacity: 1; }
+  .chats { display: flex; flex-direction: column; gap: 3px; padding-left: 6px; }
+
+  .chat {
+    display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 52px; padding: 7px 10px;
+    border-radius: 9px; background: var(--card); box-shadow: inset 0 0 0 1px transparent; cursor: grab; transition: background .1s, box-shadow .1s;
+  }
+  .chat:hover { background: var(--card-hover); }
+  .chat.selected { box-shadow: inset 0 0 0 1px var(--muted); background: var(--card-hover); }
+  .chat.dragging { opacity: .35; }
+  .chat input { margin: 0; accent-color: var(--text); }
+  .chat .t { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; }
+  .chat .t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .origin { width: 14px; height: 14px; border-radius: 4px; flex: none; display: inline-block; }
+  .chat .sub { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 11.5px; margin-top: 4px; white-space: nowrap; overflow: hidden; }
+  .chat .sub b { color: var(--muted); font-weight: 550; }
+  .status { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-weight: 500; flex: none; }
+  .status svg { flex: none; }
+  .st-synced svg { color: var(--ok); }
+  .st-claudeOnly svg { color: var(--faint); }
+  .st-behind { color: var(--warn); }
+  .sb-yes { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .sb-yes svg { color: var(--ok); }
+  .row-acts { display: flex; gap: 6px; opacity: 0; transition: opacity .12s; }
+  .chat:hover .row-acts, .chat:focus-within .row-acts { opacity: 1; }
+  .mini {
+    height: 24px; border: 0; border-radius: 6px; padding: 0 9px; font-size: 12px; font-weight: 550; white-space: nowrap;
+    color: var(--muted); background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+    display: inline-flex; align-items: center; gap: 5px; transition: background .12s, color .12s;
+  }
+  .mini:hover { color: var(--text); background: rgba(255,255,255,.1); }
+  .mini.accent { color: var(--text); }
+  .mini img, .mini .ph { width: 13px; height: 13px; border-radius: 3px; }
+  .icon-btn { border: 1px solid var(--line); background: transparent; border-radius: 7px; padding: 3px 9px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .icon-btn:hover { color: var(--text); border-color: var(--muted); }
+  .empty { color: var(--faint); text-align: center; padding: 48px 20px; line-height: 1.6; }
+
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 370px; max-width: 92vw; background: var(--panel); border-left: 1px solid var(--line); transform: translateX(105%); transition: transform .22s ease; z-index: 30; display: flex; flex-direction: column; box-shadow: -20px 0 50px rgba(0,0,0,.35); }
+  .drawer.open { transform: none; }
+  .drawer-head { display: flex; align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
+  .drawer-head h2 { margin: 0; font-size: 15px; font-weight: 620; }
+  .drawer-body { overflow-y: auto; padding: 14px 18px 24px; }
+  .explain { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0 0 6px; }
+  .explain ul { padding-left: 18px; margin: 8px 0 0; }
+  .explain li { margin-bottom: 6px; }
+  .explain b { color: var(--text); font-weight: 600; }
+  h4 { margin: 18px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); font-weight: 650; }
+  .ev { display: grid; grid-template-columns: 42px 10px 1fr; gap: 8px; align-items: baseline; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line-soft); }
+  .ev time { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .ev i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); align-self: center; }
+  .ev.claude i { background: var(--claude); } .ev.codex i { background: var(--codex); } .ev.warn i { background: var(--warn); }
+  .day { color: var(--faint); font-size: 12px; margin: 14px 0 2px; }
+  .job { background: var(--card); border-radius: 10px; padding: 10px 12px; margin: 12px 0 8px; }
+  .job-top { display: flex; justify-content: space-between; font-weight: 550; font-size: 13px; }
+  .bar { height: 4px; background: var(--line); border-radius: 4px; margin: 8px 0 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--text); transition: width .3s; }
+  .job-lines { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.3); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 25; }
+  .scrim.show { opacity: 1; pointer-events: auto; }
+
+  .selbar { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 150%); background: var(--text); color: #171716; border-radius: 12px; padding: 7px 7px 7px 16px; display: flex; gap: 8px; align-items: center; font-weight: 550; box-shadow: 0 14px 40px rgba(0,0,0,.5); transition: transform .2s; z-index: 20; }
+  .selbar.show { transform: translate(-50%, 0); }
+  .selbar button { border: 0; border-radius: 8px; padding: 7px 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .selbar img, .selbar .ph { width: 16px; height: 16px; border-radius: 4px; }
+  .selbar .to-claude, .selbar .to-codex { background: #e2e1dc; color: #171716; }
+  .selbar .to-claude:hover, .selbar .to-codex:hover { background: #d4d3cd; }
+  .selbar .clear { background: transparent; color: #171716; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translate(-50%, -160%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.45); transition: transform .2s; z-index: 40; max-width: 440px; }
+  .toast.show { transform: translate(-50%, 0); }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 22px; width: 440px; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h3 { margin: 0 0 8px; font-size: 16px; }
+  dialog p { color: var(--muted); line-height: 1.55; margin: 0 0 14px; }
+  dialog ul { margin: 0 0 18px; padding-left: 18px; max-height: 170px; overflow-y: auto; font-size: 13px; }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+  @media (max-width: 1100px) { .viewer { min-width: 0; } .viewer .v-count, .viewer .v-sep, .viewer .v-name { display: none; } }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    header { grid-template-columns: auto 1fr; } .viewer { display: none; }
+    .tb-btn .lbl { display: none; } .search { flex-basis: 160px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="mark" aria-hidden="true">
+      <svg width="18" height="18" viewBox="-40 -40 80 80">
+        <path d="M-25.98,-15 A30 30 0 0 1 25.98,-15" fill="none" stroke="#ecebe6" stroke-width="12" stroke-linecap="round"/>
+        <polygon points="33.98,-1.14 38.1,-22 13.9,-8" fill="#ecebe6"/>
+        <g transform="rotate(180)">
+          <path d="M-25.98,-15 A30 30 0 0 1 25.98,-15" fill="none" stroke="#f07a2e" stroke-width="12" stroke-linecap="round"/>
+          <polygon points="33.98,-1.14 38.1,-22 13.9,-8" fill="#f07a2e"/>
+        </g>
+      </svg>
+    </span>
+    <span class="brand-name">agent-sync</span>
+  </div>
+
+  <div class="viewer" role="status" aria-live="polite">
+    <span class="pulse" id="pulse" aria-hidden="true">
+      <svg class="ico-ok" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.3"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8"/></svg>
+      <svg class="ico-busy" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 1.7a6.3 6.3 0 1 1-6.3 6.3"/></svg>
+    </span>
+    <span class="v-name">Codex ⇄ Claude Code</span>
+    <span class="v-sep"></span>
+    <span id="syncText">Checking…</span>
+    <span class="v-count" id="viewerCount"></span>
+  </div>
+
+  <div class="actions">
+    <div class="search">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3.2 3.2"/></svg>
+      <input id="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search chats or folders">
+      <kbd id="kbdHint">⌘K</kbd>
+    </div>
+    <button class="tb-btn icon" id="activityBtn" aria-expanded="false" aria-label="Activity" title="Activity">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 4.6V8l2.3 1.5"/></svg>
+    </button>
+    <button class="tb-btn raised" id="syncBtn" title="Sync now">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13.2 6.2A5.4 5.4 0 0 0 3.4 4.8M2.8 9.8a5.4 5.4 0 0 0 9.8 1.4"/><path d="M3.2 2.4v2.7h2.7M12.8 13.6v-2.7h-2.7"/></svg>
+      <span class="lbl">Sync</span>
+    </button>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="seg" role="group" aria-label="Show" id="filters"></div>
+</div>
+
+<main>
+  <section class="col" id="codexCol" data-target="codex" data-drop="Drop to add to the Codex sidebar">
+    <div class="col-head"><img src="/icon/codex.png" alt="" data-fallback="var(--codex)"><span class="col-title">Codex</span><span class="col-count" id="codexCount"></span></div>
+    <div class="col-body" id="codexList"></div>
+  </section>
+  <section class="col" id="claudeCol" data-target="claude" data-drop="Drop to add to the Claude sidebar">
+    <div class="col-head"><img src="/icon/claude.png" alt="" data-fallback="var(--claude)"><span class="col-title">Claude Code</span><span class="col-count" id="claudeCount"></span></div>
+    <div class="col-body" id="claudeList"></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Sync activity">
+  <div class="drawer-head"><h2>Sync activity</h2><span class="spacer"></span><button class="icon-btn" id="closeDrawer">Close</button></div>
+  <div class="drawer-body">
+    <div class="explain">
+      Syncing runs on its own every 15 minutes and whenever you start a Claude chat.
+      <ul>
+        <li><b>One conversation, both apps.</b> Every chat is in Codex and in Claude Code. Write in either one; the other gets the new messages at the next sync.</li>
+        <li><b>Synced</b> means both apps have every message. <b>Syncing soon</b> means the chat changed in the last few minutes; it syncs once it has been quiet for a while, or when you press Sync.</li>
+        <li><b>Sidebars:</b> each column shows whether a chat is listed in that app's sidebar. Use <i>Add to sidebar</i> on a chat or folder, or drag it onto the other column.</li>
+      </ul>
+    </div>
+    <div id="jobs"></div>
+    <h4>Recent activity</h4>
+    <div id="events"></div>
+  </div>
+</aside>
+
+<div class="selbar" id="selbar">
+  <span id="selCount">0 selected</span>
+  <button class="to-claude" id="selClaude"><img src="/icon/claude.png" alt="" data-fallback="#d97757">Add to Claude sidebar</button>
+  <button class="to-codex" id="selCodex"><img src="/icon/codex.png" alt="" data-fallback="#8fb4ff">Add to Codex sidebar</button>
+  <button class="clear" id="selClear">Clear</button>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="confirm">
+  <h3 id="cTitle"></h3>
+  <p id="cText"></p>
+  <ul id="cList"></ul>
+  <div class="row"><button class="btn" id="cCancel">Cancel</button><button class="btn primary" id="cOk">Continue</button></div>
+</dialog>
+
+<script>
+// A pretend agent-sync backend for the online demo: made-up chats, nothing leaves the page.
+(() => {
+  const now = Date.now(), ago = (min) => new Date(now - min * 60000).toISOString();
+  const uid = () => crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+  const hhmm = (d = new Date()) => d.toTimeString().slice(0, 5);
+  // folder, title, started in, last message in, minutes ago, in Claude sidebar, in Codex sidebar, waiting to sync
+  const rows = [
+    ["billing-api", "Retry failed Stripe webhooks", "claude", "claude", 1, true, true, true],
+    ["billing-api", "Move invoices to Postgres", "codex", "claude", 64, true, true],
+    ["billing-api", "Rate-limit the public endpoints", "codex", "codex", 1500, false, true],
+    ["billing-api", "Add idempotency keys to payments", "claude", "codex", 4400, true, false],
+    ["weather-app", "Add an hourly forecast chart", "codex", "claude", 6, true, true],
+    ["weather-app", "Fix the location permission prompt", "codex", "codex", 38, true, true],
+    ["weather-app", "Cache API responses for offline use", "claude", "claude", 140, true, true],
+    ["weather-app", "Animate the radar map", "codex", "codex", 2900, false, true],
+    ["mobile-app", "Crash when resuming on Android 14", "codex", "claude", 180, true, true],
+    ["mobile-app", "Notification settings screen", "codex", "codex", 4300, false, true],
+    ["mobile-app", "Deep links from email campaigns", "claude", "claude", 7300, true, true],
+    ["docs-site", "Rewrite the getting started guide", "claude", "codex", 300, true, true],
+    ["docs-site", "Dark mode for code blocks", "codex", "codex", 2950, true, true],
+    ["docs-site", "Search with keyboard shortcuts", "codex", "claude", 10100, false, true],
+    ["data-pipeline", "Backfill events from last quarter", "codex", "codex", 900, true, true],
+    ["data-pipeline", "Speed up the nightly export", "claude", "claude", 5800, true, false, true],
+  ];
+  const items = rows.map(([folder, title, started, lastIn, min, desk, cside, waiting]) => ({
+    id: uid(), path: "", title, source: started === "codex" ? "Codex" : "Claude", origin: started, startedIn: started,
+    lastIn, status: waiting ? "pending" : "synced", cwd: "/Users/you/code/" + folder, folder, last: ago(min),
+    codexId: uid(), inCodex: true, inClaude: true, inDesktop: desk, desktopId: desk ? uid() : null,
+    inCodexSidebar: cside, continued: false, codexReplied: false,
+  }));
+  const event = (text, kind, min = 0) => ({ day: new Date(now - min * 60000).toISOString().slice(0, 10), time: hhmm(new Date(now - min * 60000)), text, kind });
+  const state = { items, appName: "agent-sync", lastSync: hhmm(), generatedAt: now / 1000, events: [
+    event("Updated 2 chats from Codex in Claude", "claude", 1),
+    event("Sent 1 chat to Codex", "codex", 6),
+    event("Added “Fix the location permission prompt” to the Claude sidebar", "claude", 38),
+    event("Gave Codex an up-to-date copy of “Move invoices to Postgres”; the old one is archived", "codex", 64),
+  ] };
+  const jobs = [];
+  const byId = (id) => items.find((i) => i.id === id);
+  function startJob(kind, ids) {
+    const job = { id: uid(), kind, status: "running", done: 0, total: ids.length || 1, lines: [], ids, started: Date.now() };
+    jobs.unshift(job);
+    return job;
+  }
+  function advance() {
+    for (const j of jobs) {
+      if (j.status !== "running" || Date.now() - j.started < 700 * (j.done + 1)) continue;
+      if (j.kind === "sync") {
+        const waiting = items.filter((i) => i.status === "pending");
+        waiting.forEach((i) => (i.status = "synced"));
+        j.lines.push(waiting.length ? `Sent ${waiting.length} chat${waiting.length > 1 ? "s" : ""} to Codex` : "Everything was already in sync");
+        state.events.unshift(event(waiting.length ? `Sent ${waiting.length} chat${waiting.length > 1 ? "s" : ""} to Codex` : "Checked both apps: nothing new", "codex"));
+        state.lastSync = hhmm(); j.done = 1; j.status = "done";
+        continue;
+      }
+      const i = byId(j.ids[j.done]);
+      if (i && j.kind === "to-desktop") { i.inDesktop = true; i.desktopId = uid(); j.lines.push("added to Claude sidebar: " + i.id); state.events.unshift(event(`Added “${i.title}” to the Claude sidebar`, "claude")); }
+      if (i && j.kind === "to-codex") { i.inCodexSidebar = true; j.lines.push(`Restored “${i.title}” in Codex`); state.events.unshift(event(`Added “${i.title}” to the Codex sidebar`, "codex")); }
+      j.done += 1;
+      if (j.done >= j.total) j.status = "done";
+    }
+  }
+  const reply = (data) => Promise.resolve({ ok: true, status: 200, statusText: "OK", json: () => Promise.resolve(JSON.parse(JSON.stringify(data))) });
+  const fail = (message) => Promise.resolve({ ok: false, status: 400, statusText: message, json: () => Promise.resolve({ error: message }) });
+  window.fetch = (path, opt = {}) => {
+    path = String(path);
+    const body = opt.body ? JSON.parse(opt.body) : {};
+    advance();
+    if (path.includes("/api/state")) return reply(state);
+    if (path.includes("/api/jobs")) return reply({ jobs });
+    if (path.includes("/api/sync")) return reply(startJob("sync", []));
+    if (path.includes("/api/to-desktop")) return reply(startJob("to-desktop", body.ids || []));
+    if (path.includes("/api/to-codex")) return reply(startJob("to-codex", body.ids || []));
+    if (path.includes("/api/open")) return fail(`In the real dashboard, this opens the chat in ${body.target === "claude" ? "Claude" : "Codex"}.`);
+    return fail("Not available in the demo");
+  };
+})();
+
+</script>
+<script>
+const TOKEN = "demo";
+let STATE = { items: [], events: [] };
+let FILTER = localStorage.getItem("agent-sync.filter") || "all";
+const selected = new Set();
+const closed = new Set(JSON.parse(localStorage.getItem("agent-sync.closed") || "[]"));
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const byId = (id) => STATE.items.find((i) => i.id === id);
+
+// Icons come from the installed apps; without one, a coloured square stands in.
+function iconFallback(img) {
+  img.addEventListener("error", () => {
+    const ph = document.createElement("span"); ph.className = img.className + " ph";
+    ph.style.background = img.dataset.fallback || "var(--faint)"; img.replaceWith(ph);
+  }, { once: true });
+}
+if (!/Mac/.test(navigator.platform)) $("kbdHint").textContent = "Ctrl K";
+document.querySelectorAll("img[src^='/icon/']").forEach(iconFallback);
+
+function when(ts) {
+  const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z");
+  if (isNaN(d)) return "";
+  const days = Math.floor((Date.now() - d) / 864e5);
+  if (days <= 0) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (days === 1) return "yesterday";
+  if (days < 7) return days + " days ago";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: days > 330 ? "numeric" : undefined });
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Sync-Token": TOKEN }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 403 && opt.method === "POST") {
+    // The page is older than the running dashboard: load it again and the action works.
+    toast("The dashboard was restarted. Reloading the page…");
+    setTimeout(() => location.reload(), 1200);
+    throw new Error("Reloading the page");
+  }
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3400);
+}
+
+const STATUS = {
+  synced: ["Synced", "Both apps have every message.",
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.3"/><path d="m5.3 8.2 1.9 1.9 3.6-3.8"/></svg>'],
+  pending: ["Syncing soon", "This chat has new messages. They reach the other app at the next sync, within a few minutes, or press Sync.",
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 4.8V8l2 1.3"/></svg>'],
+  claudeOnly: ["Only in Claude", "Codex does not have this chat yet. Choose Add to sidebar in the Codex column.",
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.4 2.2"><circle cx="8" cy="8" r="6.3"/></svg>'],
+  behind: ["Codex is behind", "Someone replied inside Codex's copy, so Codex no longer accepts updates for it. Messages written in Codex still reach Claude.",
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 1.9 14.6 13.6H1.4z" stroke-linejoin="round"/><path d="M8 6.3v3.2M8 11.6v.1"/></svg>'],
+};
+const APP = { codex: "Codex", claude: "Claude" };
+const FILTERS = [
+  ["all", "All", () => true],
+  ["notSynced", "Not synced", (i) => i.status !== "synced"],
+  ["noCodex", "Not in Codex sidebar", (i) => !i.inCodexSidebar],
+  ["noClaude", "Not in Claude sidebar", (i) => !i.inDesktop],
+  ["fromCodex", "Started in Codex", (i) => i.startedIn === "codex"],
+  ["fromClaude", "Started in Claude", (i) => i.startedIn === "claude"],
+];
+function renderFilters() {
+  $("filters").innerHTML = FILTERS.map(([key, label, fn]) => {
+    const n = STATE.items.filter(fn).length;
+    if (["notSynced", "noCodex"].includes(key) && !n && FILTER !== key) return "";
+    return `<button data-filter="${key}" aria-pressed="${FILTER === key}">${label}<span class="n">${n}</span></button>`;
+  }).join("");
+}
+function matches(i) {
+  const f = FILTERS.find(([k]) => k === FILTER) || FILTERS[0];
+  if (!f[2](i)) return false;
+  const q = $("q").value.trim().toLowerCase();
+  return !q || i.title.toLowerCase().includes(q) || i.cwd.toLowerCase().includes(q);
+}
+
+function group(items) {
+  const m = new Map();
+  for (const i of items) { if (!m.has(i.cwd)) m.set(i.cwd, []); m.get(i.cwd).push(i); }
+  return [...m.entries()].sort((a, b) => (b[1][0].last > a[1][0].last ? 1 : -1));
+}
+
+const CHECK = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.4 3 3 6-6.6"/></svg>';
+const inSidebar = (i, side) => side === "claude" ? i.inDesktop : i.inCodexSidebar;
+const APP_FULL = { codex: "Codex", claude: "Claude" };
+
+function chatHTML(i, side) {
+  const [label, tip, icon] = STATUS[i.status] || STATUS.synced;
+  const sel = selected.has(i.id);
+  const status = `<span class="status st-${i.status}" title="${esc(tip)}">${icon}${label}</span>`;
+  const lastIn = `<span>Last message in <b>${APP[i.lastIn] || "Claude"}</b> · ${when(i.last)}</span>`;
+  const sidebar = inSidebar(i, side)
+    ? `<span class="sb-yes sb-${side}" title="Listed in the ${APP_FULL[side]} app's sidebar">${CHECK}In sidebar</span>`
+    : `<button class="mini" data-add="${esc(i.id)}" data-side="${side}" title="Show this chat in the ${APP_FULL[side]} app's sidebar">Add to sidebar</button>`;
+  return `<div class="chat ${sel ? "selected" : ""}" draggable="true" data-id="${esc(i.id)}" title="${esc(i.cwd)}">
+    <input type="checkbox" aria-label="Select ${esc(i.title)}" ${sel ? "checked" : ""}>
+    <div style="min-width:0">
+      <div class="t"><img class="origin" src="/icon/${i.startedIn}.png" alt="" title="Started in ${APP[i.startedIn]}" data-fallback="var(--${i.startedIn})"><span>${esc(i.title)}</span></div>
+      <div class="sub">${status}${lastIn}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <div class="row-acts"><button class="mini" data-open="${side}" ${side === "codex" && !i.codexId ? "disabled" : ""}>Open</button></div>
+      ${sidebar}
+    </div>
+  </div>`;
+}
+
+function renderCol(el, items, side) {
+  const groups = group(items.filter(matches));
+  if (!groups.length) {
+    el.innerHTML = `<div class="empty">${$("q").value ? "No chats match your search." : FILTER === "notSynced" ? "Everything is synced." : "No chats here."}</div>`;
+    return 0;
+  }
+  el.innerHTML = groups.map(([cwd, list]) => {
+    const key = side + ":" + cwd;
+    const missing = list.filter((i) => !inSidebar(i, side));
+    return `<div class="folder ${closed.has(key) ? "closed" : ""}" data-key="${esc(key)}">
+      <div class="folder-head" draggable="true" data-ids="${esc(list.map((i) => i.id).join(","))}" title="${esc(cwd)} · drag to move the whole folder">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="name">${esc(list[0].folder)}</span>
+        <span class="count">${list.length} chat${list.length > 1 ? "s" : ""}</span>
+        ${missing.length ? `<button class="mini folder-act" data-side="${side}" data-add-folder="${esc(missing.map((i) => i.id).join(","))}">Add ${missing.length > 1 ? `all ${missing.length}` : "it"} to sidebar</button>` : ""}
+      </div>
+      <div class="chats">${list.map((i) => chatHTML(i, side)).join("")}</div>
+    </div>`;
+  }).join("");
+  el.querySelectorAll("img[src^='/icon/']").forEach(iconFallback);
+  return groups.reduce((n, g) => n + g[1].length, 0);
+}
+
+function render() {
+  renderFilters();
+  const items = STATE.items;
+  for (const side of ["codex", "claude"]) {
+    const n = renderCol($(side + "List"), items, side);
+    $(side + "Count").textContent = `${n} chat${n === 1 ? "" : "s"} · ${items.filter((i) => inSidebar(i, side)).length} in sidebar`;
+  }
+  if (!running.size) $("syncText").textContent = STATE.lastSync ? `Synced at ${STATE.lastSync}` : "Not synced yet";
+  const waiting = STATE.items.filter((i) => i.status !== "synced").length;
+  $("viewerCount").textContent = waiting ? `${waiting} waiting` : `${STATE.items.length} chats`;
+  renderEvents();
+  updateSelbar();
+}
+
+function renderEvents() {
+  let day = null;
+  const today = new Date().toLocaleDateString("en-CA");
+  $("events").innerHTML = (STATE.events || []).map((e) => {
+    const head = e.day !== day ? `<div class="day">${e.day === today ? "Today" : esc(e.day)}</div>` : "";
+    day = e.day;
+    return `${head}<div class="ev ${esc(e.kind)}"><time>${esc(e.time)}</time><i></i><span>${esc(e.text)}</span></div>`;
+  }).join("") || `<p class="explain">Nothing has changed yet.</p>`;
+}
+
+function updateSelbar() {
+  $("selCount").textContent = `${selected.size} selected`;
+  $("selbar").classList.toggle("show", selected.size > 0);
+}
+
+async function refresh() {
+  try { STATE = await api("/api/state"); render(); }
+  catch (e) { toast("Could not load chats: " + e.message); }
+}
+
+function confirmMove(title, text, ids) {
+  return new Promise((resolve) => {
+    const d = $("confirm");
+    $("cTitle").textContent = title; $("cText").textContent = text;
+    $("cList").innerHTML = ids.slice(0, 40).map((id) => `<li>${esc(byId(id)?.title || id)}</li>`).join("") + (ids.length > 40 ? `<li>…and ${ids.length - 40} more</li>` : "");
+    const done = (v) => { d.close(); resolve(v); };
+    $("cOk").onclick = () => done(true); $("cCancel").onclick = () => done(false); d.oncancel = () => resolve(false);
+    d.showModal(); $("cOk").focus();
+  });
+}
+
+async function moveTo(target, ids) {
+  ids = [...new Set(ids)];
+  if (target === "claude") {
+    const todo = ids.filter((id) => !byId(id)?.inDesktop);
+    if (!todo.length) return toast("Already in your Claude sidebar.");
+    if (!(await confirmMove(`Add ${todo.length} chat${todo.length > 1 ? "s" : ""} to your Claude sidebar?`,
+      "The Claude window opens each chat as it is added, about 3 seconds each. Each one keeps a background process for up to 30 minutes.", todo))) return;
+    startJob(await api("/api/to-desktop", { ids: todo }));
+  } else {
+    const todo = ids.filter((id) => { const i = byId(id); return i && !i.inCodexSidebar; });
+    const skipped = ids.length - todo.length;
+    if (!todo.length) return toast("Already in your Codex sidebar.");
+    if (!(await confirmMove(`Add ${todo.length} chat${todo.length > 1 ? "s" : ""} to your Codex sidebar?`,
+      "Chats Codex does not have yet are copied in with Codex's own importer and kept up to date. Archived ones are restored." + (skipped ? ` ${skipped} already there will be skipped.` : ""), todo))) return;
+    startJob(await api("/api/to-codex", { ids: todo }));
+  }
+  selected.clear(); updateSelbar();
+}
+
+const running = new Set();
+const JOB_NAMES = { "sync": "Syncing", "to-desktop": "Adding to Claude sidebar", "to-codex": "Adding to Codex sidebar" };
+function startJob(job) { running.add(job.id); setBusy(true); pollJobs(); }
+function setBusy(b) { $("pulse").classList.toggle("busy", b); if (b) $("syncText").textContent = "Syncing…"; }
+function plain(line) {
+  const m = line.match(/^(added to Claude sidebar|sent to Claude sidebar|already in sidebar|would add to Claude sidebar): ([0-9a-f-]{36})$/);
+  return m ? `${m[1][0].toUpperCase() + m[1].slice(1)}: ${byId(m[2])?.title || m[2]}` : line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, "");
+}
+
+async function pollJobs() {
+  const { jobs } = await api("/api/jobs");
+  const mine = jobs.filter((j) => running.has(j.id));
+  $("jobs").innerHTML = mine.map((j) => {
+    const pct = j.total ? Math.round((j.done / j.total) * 100) : 40;
+    return `<div class="job"><div class="job-top"><span>${JOB_NAMES[j.kind] || j.kind}</span><span style="color:var(--muted);font-weight:400">${j.done}/${j.total || 1}</span></div>
+      <div class="bar"><div style="width:${pct}%"></div></div><div class="job-lines">${esc(j.lines.slice(-4).map(plain).join("\n")).replace(/\n/g, "<br>")}</div></div>`;
+  }).join("");
+  for (const j of mine) if (j.status !== "running") { running.delete(j.id); toast(`${JOB_NAMES[j.kind]}: ${j.status === "done" ? "done" : "failed"}`); refresh(); }
+  if (running.size) setTimeout(pollJobs, 1200); else { setBusy(false); $("jobs").innerHTML = ""; }
+}
+
+function drawer(open) {
+  $("drawer").classList.toggle("open", open); $("scrim").classList.toggle("show", open);
+  $("activityBtn").setAttribute("aria-expanded", open);
+}
+$("activityBtn").onclick = () => drawer(!$("drawer").classList.contains("open"));
+$("closeDrawer").onclick = () => drawer(false);
+$("scrim").onclick = () => drawer(false);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (document.activeElement === $("q")) { $("q").value = ""; $("q").blur(); render(); } drawer(false); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("q").focus(); $("q").select(); }
+});
+
+document.addEventListener("click", async (e) => {
+  const f = e.target.closest("[data-filter]");
+  if (f) { FILTER = f.dataset.filter; localStorage.setItem("agent-sync.filter", FILTER); render(); return; }
+  const open = e.target.closest("[data-open]");
+  if (open) {
+    const id = open.closest(".chat").dataset.id;
+    try { await api("/api/open", { target: open.dataset.open, id }); toast(open.dataset.open === "claude" ? "Opening in Claude…" : "Opening in Codex…"); }
+    catch (err) { toast(err.message); }
+    return;
+  }
+  const add = e.target.closest("[data-add], [data-add-folder]");
+  if (add) {
+    const ids = add.dataset.add ? [add.dataset.add] : add.dataset.addFolder.split(",");
+    moveTo(add.dataset.side, ids).catch((err) => toast(err.message));
+    return;
+  }
+  const head = e.target.closest(".folder-head");
+  if (head) {
+    const fo = head.parentElement; fo.classList.toggle("closed");
+    fo.classList.contains("closed") ? closed.add(fo.dataset.key) : closed.delete(fo.dataset.key);
+    localStorage.setItem("agent-sync.closed", JSON.stringify([...closed]));
+    return;
+  }
+  const chat = e.target.closest(".chat");
+  if (chat && !e.target.closest("button")) {
+    const id = chat.dataset.id;
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    render();
+  }
+});
+let dragIds = [];
+document.addEventListener("dragstart", (e) => {
+  const chat = e.target.closest?.(".chat"), head = e.target.closest?.(".folder-head");
+  if (chat) dragIds = selected.has(chat.dataset.id) ? [...selected] : [chat.dataset.id];
+  else if (head) dragIds = head.dataset.ids.split(",");
+  else return;
+  e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", dragIds.join(","));
+  (chat || head).classList.add("dragging");
+  const from = e.target.closest(".col").dataset.target;
+  document.querySelectorAll(".col[data-target]").forEach((c) => (c.dataset.accept = c.dataset.target !== from ? "1" : ""));
+});
+document.addEventListener("dragend", (e) => { e.target.classList?.remove("dragging"); document.querySelectorAll(".col").forEach((c) => c.classList.remove("drop-ok")); });
+document.querySelectorAll(".col[data-target]").forEach((col) => {
+  col.addEventListener("dragover", (e) => { if (dragIds.length && col.dataset.accept === "1") { e.preventDefault(); col.classList.add("drop-ok"); } });
+  col.addEventListener("dragleave", (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove("drop-ok"); });
+  col.addEventListener("drop", (e) => { e.preventDefault(); col.classList.remove("drop-ok"); const ids = dragIds; dragIds = []; moveTo(col.dataset.target, ids).catch((err) => toast(err.message)); });
+});
+
+
+$("selClaude").onclick = () => moveTo("claude", [...selected]).catch((e) => toast(e.message));
+$("selCodex").onclick = () => moveTo("codex", [...selected]).catch((e) => toast(e.message));
+$("selClear").onclick = () => { selected.clear(); render(); };
+$("q").addEventListener("input", render);
+$("syncBtn").onclick = async () => {
+  $("syncBtn").disabled = true;
+  try { startJob(await api("/api/sync", {})); }
+  catch (e) { toast(e.message); }
+  setTimeout(() => ($("syncBtn").disabled = false), 1500);
+};
+
+refresh();
+setInterval(() => { if (!running.size) refresh(); }, 30000);
+</script>
+
+<a class="demo-pill" href="../">
+  <b>Live demo</b> · made-up chats, nothing touches your computer · <u>Back to agent-sync</u>
+</a>
+<style>
+  .demo-pill { position: fixed; left: 16px; bottom: 16px; z-index: 50; padding: 8px 14px; border-radius: 999px;
+    font: 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #ecebe6; text-decoration: none;
+    background: rgba(32,32,30,.92); border: 1px solid rgba(240,122,46,.55); box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+  .demo-pill b { color: #f07a2e; font-weight: 600; } .demo-pill u { text-decoration-color: rgba(236,235,230,.4); }
+</style>
+</body>
+</html>

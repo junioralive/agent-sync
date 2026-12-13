@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-sync · Codex and Claude Code chats, in sync</title>
+<meta name="description" content="Keep your Codex and Claude Code chats in sync, both ways, on your own computer. macOS and Windows. Open source, no telemetry.">
+<meta name="theme-color" content="#141413">
+<meta property="og:title" content="agent-sync">
+<meta property="og:description" content="Keep your Codex and Claude Code chats in sync, both ways, on your own computer.">
+<meta property="og:image" content="https://junioralive.github.io/agent-sync/assets/social-preview.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="assets/logo-mark.svg">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #141413; --bg-2: #1a1a19; --panel: #1f1f1d; --line: #2e2e2b; --line-2: #3a3a36;
+    --text: #ecebe6; --muted: #a3a29b; --faint: #75746d; --accent: #f07a2e; --accent-soft: rgba(240,122,46,.12);
+    --radius: 14px; --max: 1120px;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  .skip { position: absolute; left: -999px; } .skip:focus { left: 16px; top: 12px; z-index: 99; background: var(--panel); padding: 8px 12px; border-radius: 8px; }
+
+  /* Navigation */
+  nav { position: sticky; top: 0; z-index: 20; background: rgba(20,20,19,.78); backdrop-filter: saturate(160%) blur(18px);
+        -webkit-backdrop-filter: saturate(160%) blur(18px); border-bottom: 1px solid rgba(255,255,255,.06); }
+  nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; text-decoration: none; }
+  .brand img { width: 26px; height: 26px; }
+  .nav-links { display: flex; gap: 22px; margin-left: auto; font-size: 14px; color: var(--muted); }
+  .nav-links a { text-decoration: none; transition: color .15s; } .nav-links a:hover { color: var(--text); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 10px; font: 600 14.5px var(--sans);
+         text-decoration: none; border: 1px solid transparent; cursor: pointer; transition: transform .12s, background .15s, border-color .15s; }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary { background: var(--accent); color: #1b0f06; } .btn-primary:hover { background: #ff8a3d; }
+  .btn-ghost { border-color: var(--line-2); color: var(--text); background: rgba(255,255,255,.02); } .btn-ghost:hover { border-color: var(--faint); }
+  .btn-sm { height: 34px; padding: 0 14px; font-size: 13.5px; }
+  .btn svg { width: 16px; height: 16px; }
+
+  /* Hero */
+  .hero { padding: 88px 0 40px; text-align: center; }
+  .eyebrow { display: inline-flex; gap: 10px; align-items: center; padding: 5px 12px; border: 1px solid var(--line-2); border-radius: 999px;
+             font-size: 13px; color: var(--muted); }
+  .eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: #3fb950; }
+  h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.05; letter-spacing: -.035em; margin: 22px auto 18px; max-width: 840px; font-weight: 700; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lead { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 auto; text-wrap: pretty; }
+  .cta { display: flex; gap: 12px; justify-content: center; margin-top: 32px; flex-wrap: wrap; }
+  .meta { margin-top: 18px; font-size: 13px; color: var(--faint); }
+  .shot { margin: 56px auto 0; max-width: 1180px; padding: 0 24px; }
+  .window { border-radius: 14px; overflow: hidden; border: 1px solid var(--line-2); background: #171716;
+            box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 40px 80px -30px rgba(0,0,0,.75), 0 0 0 1px rgba(0,0,0,.4); }
+  .window-bar { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; background: #1d1d1b; border-bottom: 1px solid var(--line); }
+  .window-bar span { width: 11px; height: 11px; border-radius: 50%; background: #3a3a36; }
+  .window-bar small { margin-left: 10px; color: var(--faint); font: 12px var(--mono); }
+  .window img { display: block; width: 100%; height: auto; }
+
+  /* Sections */
+  section { padding: 96px 0; border-top: 1px solid rgba(255,255,255,.05); }
+  .kicker { color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  h2 { font-size: clamp(28px, 4vw, 40px); letter-spacing: -.025em; line-height: 1.15; margin: 10px 0 14px; font-weight: 700; text-wrap: balance; }
+  .sub { color: var(--muted); max-width: 620px; margin: 0; font-size: 17px; }
+  .head { margin-bottom: 44px; }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 48px; }
+  .step { padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
+  .step b { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent-soft);
+            color: var(--accent); font-size: 14px; margin-bottom: 12px; }
+  .step h3 { margin: 0 0 6px; font-size: 17px; } .step p { margin: 0; color: var(--muted); font-size: 15px; }
+  .diagram { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); padding: 24px; }
+  .diagram img { display: block; width: 100%; height: auto; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line);
+          border-radius: var(--radius); overflow: hidden; }
+  .feature { background: var(--bg); padding: 28px; transition: background .2s; }
+  .feature:hover { background: var(--bg-2); }
+  .feature img { width: 26px; height: 26px; }
+  .feature h3 { margin: 14px 0 6px; font-size: 17px; letter-spacing: -.01em; }
+  .feature p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .split { display: grid; grid-template-columns: 1fr 1.1fr; gap: 56px; align-items: center; }
+  .checks { list-style: none; padding: 0; margin: 24px 0 28px; display: grid; gap: 14px; }
+  .checks li { display: grid; grid-template-columns: 22px 1fr; gap: 12px; color: var(--muted); }
+  .checks li b { color: var(--text); font-weight: 600; }
+  .checks svg { width: 20px; height: 20px; margin-top: 3px; color: var(--accent); }
+  .status-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-2); padding: 10px; display: grid; gap: 8px; }
+  .row { display: grid; grid-template-columns: 12px 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 10px; background: #242422; }
+  .row .dot { width: 12px; height: 12px; border-radius: 4px; }
+  .row .t { font-weight: 550; font-size: 14.5px; } .row .s { font-size: 12.5px; color: var(--muted); }
+  .row .s b { color: var(--text); font-weight: 600; }
+  .pill { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .pill.ok::before { content: "✓ "; color: #3fb950; }
+  .pill.add { border: 1px solid var(--line-2); border-radius: 7px; padding: 3px 9px; color: var(--text); }
+
+  /* Install */
+  .tabs { display: inline-flex; padding: 4px; gap: 4px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg-2); margin-bottom: 18px; }
+  .tab { border: 0; background: transparent; color: var(--muted); font: 600 14px var(--sans); padding: 7px 16px; border-radius: 8px; cursor: pointer; }
+  .tab[aria-selected="true"] { background: #2a2a28; color: var(--text); box-shadow: 0 1px 0 rgba(255,255,255,.06) inset; }
+  .panel[hidden] { display: none; }
+  .code { position: relative; border: 1px solid var(--line); border-radius: 12px; background: #0f0f0e; margin: 0 0 14px; }
+  .code pre { margin: 0; padding: 18px 20px; overflow-x: auto; font: 14px/1.75 var(--mono); color: #d9d8d2; }
+  .code pre .c { color: var(--faint); } .code pre .p { color: var(--accent); user-select: none; }
+  .copy { position: absolute; top: 10px; right: 10px; border: 1px solid var(--line-2); background: #1d1d1b; color: var(--muted);
+          border-radius: 8px; font: 12px var(--sans); padding: 4px 10px; cursor: pointer; }
+  .copy:hover { color: var(--text); }
+  .note { border-left: 2px solid var(--accent); padding: 4px 0 4px 14px; color: var(--muted); font-size: 15px; margin: 0 0 18px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--faint); font-weight: 500; font-size: 13px; }
+  td code, p code, li code { font: 13px var(--mono); background: #232321; border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; color: #e6e5df; }
+  .req { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 36px; }
+  .req div { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--bg-2); font-size: 14px; color: var(--muted); }
+  .req b { display: block; color: var(--text); font-size: 14.5px; margin-bottom: 2px; }
+
+  /* Safety + FAQ */
+  .safety { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .safety div { border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; background: var(--bg-2); }
+  .safety h3 { margin: 0 0 6px; font-size: 16px; } .safety p { margin: 0; color: var(--muted); font-size: 15px; }
+  details { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; list-style: none; padding: 20px 0; font-weight: 600; font-size: 17px; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--faint); font-weight: 400; font-size: 22px; line-height: 1; transition: transform .2s; }
+  details[open] summary::after { transform: rotate(45deg); }
+  details p { margin: -6px 0 22px; color: var(--muted); max-width: 760px; }
+
+  .final { text-align: center; }
+  footer { border-top: 1px solid rgba(255,255,255,.05); padding: 40px 0 56px; color: var(--faint); font-size: 13.5px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+  footer a { color: var(--muted); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+  @media (max-width: 900px) {
+    .nav-links { display: none; } nav .btn-ghost { margin-left: auto; }
+    .steps, .grid, .split, .safety, .req { grid-template-columns: 1fr; }
+    .hero { padding-top: 64px; } section { padding: 72px 0; }
+    .window-bar small { display: none; } .shot { padding: 0 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<nav aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/logo-mark.svg" alt="">agent-sync</a>
+    <div class="nav-links">
+      <a href="#how">How it works</a><a href="#features">Features</a><a href="#install">Install</a><a href="#safety">Safety</a><a href="#faq">FAQ</a>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/junioralive/agent-sync">
+      <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.71 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<main id="main">
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="eyebrow"><i></i>Open source · macOS and Windows</span>
+    <h1>One conversation across <em>Codex</em> and <em>Claude&nbsp;Code</em>.</h1>
+    <p class="lead">agent-sync keeps your chats in sync, both ways, on your own computer. Start a task in one app,
+      continue it in the other, and never copy a message by hand again.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="demo/">Try the live demo</a>
+      <a class="btn btn-ghost" href="#install">Install in one command</a>
+    </div>
+    <p class="meta">Free and MIT licensed · No accounts · No telemetry</p>
+  </div>
+  <div class="shot">
+    <div class="window">
+      <div class="window-bar"><span></span><span></span><span></span><small>127.0.0.1 · agent-sync dashboard</small></div>
+      <img src="assets/dashboard.png" width="2560" height="1440"
+           alt="The agent-sync dashboard: Codex and Claude Code side by side, grouped by project, with the sync and sidebar status of every chat">
+    </div>
+  </div>
+</header>
+
+<section id="how">
+  <div class="wrap">
+    <div class="head">
+      <div class="kicker">How it works</div>
+      <h2>Install once. Keep working the way you do.</h2>
+      <p class="sub">agent-sync reads and writes the chat files both apps already keep on disk. There is no
+        cloud service in between, and nothing to sign in to.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><b>1</b><h3>Install</h3><p>One command on macOS or Windows. No administrator rights.</p></div>
+      <div class="step"><b>2</b><h3>Work in either app</h3><p>Use Codex and Claude Code as usual: desktop apps, CLIs or IDE extensions.</p></div>
+      <div class="step"><b>3</b><h3>Stay in sync</h3><p>Every 2 minutes and after each Claude reply, new messages reach the other app.</p></div>
+    </div>
+    <div class="diagram">
+      <img src="assets/how-it-works-dark.svg" width="880" height="300"
+           alt="Codex and Claude Code on either side of agent-sync, with chats flowing both ways">
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <div class="head">
+      <div class="kicker">Features</div>
+      <h2>Everything you need, nothing you have to manage.</h2>
+    </div>
+    <div class="grid">
+      <div class="feature"><img src="assets/icons/two-way.svg" alt=""><h3>Two-way sync</h3>
+        <p>Codex chats become native Claude Code sessions with their full history. Claude chats go into Codex through its own importer.</p></div>
+      <div class="feature"><img src="assets/icons/fast.svg" alt=""><h3>Within minutes</h3>
+        <p>Runs in the background every 2 minutes and right after each Claude reply. A quiet run takes under a second.</p></div>
+      <div class="feature"><img src="assets/icons/safe.svg" alt=""><h3>Safe by design</h3>
+        <p>Original chats are never deleted or rewritten, open chats are left alone, and settings are backed up first.</p></div>
+      <div class="feature"><img src="assets/icons/sidebar.svg" alt=""><h3>Both sidebars</h3>
+        <p>See which chats each app lists and add the rest with a click or a drag. New chats can join the Claude sidebar on their own.</p></div>
+      <div class="feature"><img src="assets/icons/columns.svg" alt=""><h3>A clear dashboard</h3>
+        <p>Both apps side by side, grouped by project, with the status of every chat and a plain-language activity log.</p></div>
+      <div class="feature"><img src="assets/icons/local.svg" alt=""><h3>Stays on your computer</h3>
+        <p>No accounts, no telemetry, no network requests of its own. The dashboard only listens on 127.0.0.1.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="dashboard">
+  <div class="wrap split">
+    <div>
+      <div class="kicker">The dashboard</div>
+      <h2>Every chat, in both apps, at a glance.</h2>
+      <p class="sub">Open it with <code>agent-sync dashboard</code>. Each chat shows the same three things in both columns, so you always know where things stand.</p>
+      <ul class="checks">
+        <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 10.5 3.2 3.2L15 7"/></svg>
+          <span><b>Synced or syncing soon.</b> Whether both apps already have every message.</span></li>
+        <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 10.5 3.2 3.2L15 7"/></svg>
+          <span><b>Where the last message was.</b> Codex or Claude, and when.</span></li>
+        <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 10.5 3.2 3.2L15 7"/></svg>
+          <span><b>In the sidebar or not.</b> Add any chat to either app's sidebar in one click.</span></li>
+      </ul>
+      <a class="btn btn-primary" href="demo/">Open the live demo</a>
+    </div>
+    <div class="status-card" aria-hidden="true">
+      <div class="row"><span class="dot" style="background:#e07b5a"></span><div><div class="t">Retry failed Stripe webhooks</div><div class="s">Syncing soon · Last message in <b>Claude</b> · now</div></div><span class="pill ok">In sidebar</span></div>
+      <div class="row"><span class="dot" style="background:#8fb4ff"></span><div><div class="t">Move invoices to Postgres</div><div class="s">Synced · Last message in <b>Claude</b> · 4:06 PM</div></div><span class="pill ok">In sidebar</span></div>
+      <div class="row"><span class="dot" style="background:#8fb4ff"></span><div><div class="t">Rate-limit the public endpoints</div><div class="s">Synced · Last message in <b>Codex</b> · yesterday</div></div><span class="pill add">Add to sidebar</span></div>
+      <div class="row"><span class="dot" style="background:#e07b5a"></span><div><div class="t">Cache API responses for offline use</div><div class="s">Synced · Last message in <b>Claude</b> · 3:01 PM</div></div><span class="pill ok">In sidebar</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="head">
+      <div class="kicker">Install</div>
+      <h2>Up and running in a minute.</h2>
+      <p class="sub">The first sync starts right away. With many chats it can take a few minutes; after that each sync takes about a second.</p>
+    </div>
+    <div class="req">
+      <div><b>System</b>macOS, or Windows 10 / 11</div>
+      <div><b>Python</b>3.10 or newer, 3.14 recommended</div>
+      <div><b>Apps</b>Claude Code and Codex, each opened once</div>
+      <div><b>Codex CLI</b><code>npm i -g @openai/codex</code></div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="Operating system">
+      <button class="tab" role="tab" id="tab-mac" aria-controls="panel-mac" aria-selected="true">macOS</button>
+      <button class="tab" role="tab" id="tab-win" aria-controls="panel-win" aria-selected="false">Windows</button>
+    </div>
+
+    <div class="panel" id="panel-mac" role="tabpanel" aria-labelledby="tab-mac">
+      <div class="code"><button class="copy">Copy</button><pre><span class="p">$ </span>git clone https://github.com/junioralive/agent-sync.git ~/agent-sync
+<span class="p">$ </span>cd ~/agent-sync
+<span class="p">$ </span>./install.sh
+<span class="p">$ </span>agent-sync dashboard</pre></div>
+    </div>
+    <div class="panel" id="panel-win" role="tabpanel" aria-labelledby="tab-win" hidden>
+      <p class="note">Windows support is new and has had less real-world testing than macOS. Install
+        <a href="https://www.python.org/downloads/">Python</a> (tick “Add python.exe to PATH”) and
+        <a href="https://git-scm.com/download/win">Git</a> first. No administrator rights needed.</p>
+      <div class="code"><button class="copy">Copy</button><pre><span class="p">&gt; </span>git clone https://github.com/junioralive/agent-sync.git %USERPROFILE%\agent-sync
+<span class="p">&gt; </span>cd %USERPROFILE%\agent-sync
+<span class="p">&gt; </span>install.cmd</pre></div>
+      <p class="note">Then open a new terminal window and run <code>agent-sync dashboard</code>.</p>
+    </div>
+
+    <h3 style="margin:40px 0 8px;font-size:18px">Options</h3>
+    <p class="sub" style="margin-bottom:12px">Add any of these to the installer. Run it again at any time to change them.</p>
+    <table>
+      <thead><tr><th>Option</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>--auto-sidebar</code></td><td>Add new chats to the Claude desktop sidebar by themselves, while the Claude app is open</td></tr>
+        <tr><td><code>--with-skills</code></td><td>Share skills between Claude Code and Codex, as links</td></tr>
+        <tr><td><code>--with-instructions</code></td><td>Mirror your global <code>CLAUDE.md</code> and <code>AGENTS.md</code>, inside clearly marked blocks</td></tr>
+        <tr><td><code>--no-schedule</code></td><td>No background sync every 2 minutes</td></tr>
+        <tr><td><code>--no-hook</code></td><td>No sync when a Claude Code session starts or replies</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="safety">
+  <div class="wrap">
+    <div class="head">
+      <div class="kicker">Safety</div>
+      <h2>Your chats are never at risk.</h2>
+    </div>
+    <div class="safety">
+      <div><h3>Originals are never touched</h3><p>agent-sync writes only the copies it made, and only adds messages to the end of a chat.</p></div>
+      <div><h3>Open chats are left alone</h3><p>A chat open in Claude is never written while it is open. Its new messages arrive right after it closes.</p></div>
+      <div><h3>Nothing is thrown away</h3><p>Replaced copies are set aside or archived, never deleted. Settings and Codex's import list are backed up first.</p></div>
+      <div><h3>Nothing leaves your computer</h3><p>No telemetry, no accounts, and no passwords or tokens copied between the apps.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="head">
+      <div class="kicker">FAQ</div>
+      <h2>Questions</h2>
+    </div>
+    <details><summary>Does agent-sync send my chats anywhere?</summary>
+      <p>No. It reads and writes files on your computer and talks only to the <code>codex</code> command running locally. The dashboard listens on 127.0.0.1 and is not reachable from other devices.</p></details>
+    <details><summary>Does it work with the CLIs and IDE extensions?</summary>
+      <p>Yes. Claude Code and Codex keep the same chat files however you use them, and agent-sync works on those files.</p></details>
+    <details><summary>Codex shows a new copy of one of my chats. Why?</summary>
+      <p>Codex stops taking updates for a copy once someone replies inside it. When the Claude chat then moves on, agent-sync gives Codex a fresh, complete copy and archives the old one, which you can restore in Codex.</p></details>
+    <details><summary>Why does the Claude window open when chats are added to its sidebar?</summary>
+      <p>The Claude desktop app lists only chats it has opened. agent-sync uses the app's own link to open each chat once, about 3 seconds each. The chats are always available to Claude Code either way.</p></details>
+    <details><summary>How do I uninstall it?</summary>
+      <p>Run <code>./uninstall.sh</code> on macOS or <code>uninstall.cmd</code> on Windows. Your chats stay as they are in both apps. Add <code>--purge</code> to also delete agent-sync's settings, state and backups.</p></details>
+    <details><summary>Is this an official Anthropic or OpenAI tool?</summary>
+      <p>No. agent-sync is an independent open-source project, not made by, affiliated with or endorsed by Anthropic or OpenAI. It reads the chat files both apps keep on disk, and those formats can change with an app update.</p></details>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Use the best agent for each task.<br>Keep one conversation.</h2>
+    <div class="cta">
+      <a class="btn btn-primary" href="#install">Install agent-sync</a>
+      <a class="btn btn-ghost" href="https://github.com/junioralive/agent-sync">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>agent-sync · MIT license · Includes <a href="https://github.com/ostiums/leftoff">leftoff</a> by Vladimir Berestnev (MIT)</span>
+    <span>Not affiliated with Anthropic or OpenAI. Claude is a trademark of Anthropic; Codex is a trademark of OpenAI.</span>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((t) => {
+      const on = t === tab;
+      t.setAttribute("aria-selected", on);
+      document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+    });
+  }));
+  if (/Win/.test(navigator.platform)) document.getElementById("tab-win").click();
+  document.querySelectorAll(".copy").forEach((btn) => btn.addEventListener("click", async () => {
+    const text = btn.nextElementSibling.innerText.split("\n").map((l) => l.replace(/^[$>] /, "")).join("\n");
+    try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+    catch { btn.textContent = "Select and copy"; }
+    setTimeout(() => (btn.textContent = "Copy"), 1600);
+  }));
+</script>
+</body>
+</html>

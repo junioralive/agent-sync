@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 300" width="880" height="300">
+<defs><marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9z" fill="#F07A2E"/></marker></defs>
+<rect x="20" y="70" width="220" height="130" rx="16" fill="#161B22" stroke="#30363D"/>
+<text x="130" y="125" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#ECEBE6" text-anchor="middle">Codex</text>
+<text x="130" y="150" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">~/.codex/sessions</text>
+<text x="130" y="172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">App, CLI, IDE</text>
+<rect x="640" y="70" width="220" height="130" rx="16" fill="#161B22" stroke="#30363D"/>
+<text x="750" y="125" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#ECEBE6" text-anchor="middle">Claude Code</text>
+<text x="750" y="150" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">~/.claude/projects</text>
+<text x="750" y="172" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">Desktop app, CLI, IDE</text>
+<rect x="330" y="55" width="220" height="160" rx="18" fill="#1C2128" stroke="#F07A2E" stroke-opacity=".55"/>
+<g transform="translate(440 105) scale(0.42)"><g><path d="M-25.98,-15 A30 30 0 0 1 25.98,-15" fill="none" stroke="#ECEBE6" stroke-width="12" stroke-linecap="round"/><polygon points="33.98,-1.14 38.1,-22 13.9,-8" fill="#ECEBE6"/></g><g transform="rotate(180)"><path d="M-25.98,-15 A30 30 0 0 1 25.98,-15" fill="none" stroke="#F07A2E" stroke-width="12" stroke-linecap="round"/><polygon points="33.98,-1.14 38.1,-22 13.9,-8" fill="#F07A2E"/></g></g>
+<text x="440" y="160" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="18" font-weight="600" fill="#ECEBE6" text-anchor="middle">agent-sync</text>
+<text x="440" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="400" fill="#A3A29B" text-anchor="middle">every 2 min + after each reply</text>
+<path d="M246 112 H324" stroke="#F07A2E" stroke-width="2" marker-end="url(#h)"/>
+<path d="M556 112 H634" stroke="#F07A2E" stroke-width="2" marker-end="url(#h)"/>
+<path d="M634 158 H556" stroke="#F07A2E" stroke-width="2" marker-end="url(#h)"/>
+<path d="M324 158 H246" stroke="#F07A2E" stroke-width="2" marker-end="url(#h)"/>
+<text x="285" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#A3A29B" text-anchor="middle">read</text>
+<text x="595" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#A3A29B" text-anchor="middle">write</text>
+<text x="595" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#A3A29B" text-anchor="middle">read</text>
+<text x="285" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#A3A29B" text-anchor="middle">import</text>
+<text x="130" y="245" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">Codex chats arrive in Claude as</text>
+<text x="130" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">native sessions, history included</text>
+<text x="440" y="245" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">Dashboard on 127.0.0.1</text>
+<text x="440" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">nothing leaves your computer</text>
+<text x="750" y="245" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">Claude chats arrive in Codex</text>
+<text x="750" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="400" fill="#A3A29B" text-anchor="middle">through Codex's own importer</text>
+</svg>

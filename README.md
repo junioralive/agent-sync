@@ -1,80 +1,129 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg">
-    <img src="assets/logo-wordmark-light.svg" alt="agent-sync" height="56">
-  </picture>
-</h1>
+<div align="center">
 
-Keep your **Codex** and **Claude Code** chats in sync, both ways, on your own computer. Works on macOS and Windows.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-wordmark-dark.svg">
+  <img src="assets/logo-wordmark-light.svg" alt="agent-sync" height="64">
+</picture>
 
-Start a task in Codex, continue it in Claude Code, and go back again. agent-sync copies every Codex
-chat into Claude Code as a real Claude chat with its history, and every Claude Code chat into
-Codex. When either side gets new messages, they are added to the same chat on the other side.
-A drag-and-drop dashboard shows everything side by side.
+<h3>Your Codex and Claude Code chats, in sync. Both ways. On your own computer.</h3>
 
-Everything stays on your machine. agent-sync makes no network requests of its own and stores no
-passwords or keys.
+<p>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-F07A2E?style=flat-square" alt="Platform: macOS and Windows">
+  <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/telemetry-none-2EA043?style=flat-square" alt="No telemetry">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555555?style=flat-square" alt="MIT license"></a>
+</p>
 
-> agent-sync is an independent project. It is not made by, affiliated with or endorsed by Anthropic
-> or OpenAI. It reads the chat files both apps keep on disk, and those formats can change with an
-> app update.
+<p>
+  <a href="https://junioralive.github.io/agent-sync/"><b>Website</b></a> ·
+  <a href="https://junioralive.github.io/agent-sync/demo/"><b>Live demo</b></a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#features"><b>Features</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#the-dashboard"><b>Dashboard</b></a> ·
+  <a href="#safety"><b>Safety</b></a> ·
+  <a href="#faq"><b>FAQ</b></a>
+</p>
 
-## What it does
+<br>
 
-| | Codex → Claude Code | Claude Code → Codex |
-|---|---|---|
-| How | Writes each Codex chat as a native Claude Code session (`~/.claude/projects`) | Uses Codex's own importer (the `codex app-server` API) |
-| New messages | Added to the end of the same Claude chat, also after you continued it in Claude | Added to the same Codex chat. If someone replied inside Codex's copy, Codex gets a fresh, complete copy and the old one is archived (see [Limits](#limits)) |
-| How fast | Within about 2–4 minutes | Within about 2–4 minutes |
-| Chat titles and folders | Kept | Kept |
-| Tool calls | Shown as readable `[Codex tool: …]` blocks | Converted by Codex |
+<a href="https://junioralive.github.io/agent-sync/demo/"><img src="assets/dashboard.png" alt="The agent-sync dashboard: Codex and Claude Code side by side, grouped by project, with sync and sidebar status for every chat" width="100%"></a>
+<sub>The dashboard, shown with made-up chats. <a href="https://junioralive.github.io/agent-sync/demo/">Try the live demo</a>.</sub>
 
-Optional extras, off unless you turn them on:
+</div>
 
-- **New chats in the Claude sidebar:** add chats that appear from now on to the Claude desktop
-  sidebar by themselves (`--auto-sidebar`). The Claude window opens each new chat once, about
-  3 seconds each, and only while the Claude app is open.
-- **Skills:** share skills between `~/.claude/skills` and `~/.agents/skills` (read by Codex), as links.
-- **Instructions:** mirror your global `~/.claude/CLAUDE.md` into `~/.codex/AGENTS.md` and the
-  other way, inside clearly marked blocks.
+<br>
 
-## Requirements
+Start a task in **Codex**, continue it in **Claude Code**, and go back again without losing a
+message. agent-sync copies every Codex chat into Claude Code as a real Claude chat with its full
+history, and every Claude Code chat into Codex. When either side gets new messages, they are added
+to the same chat on the other side, within minutes.
 
-- macOS, or Windows 10 or 11
-- Python 3.10 or newer. Python 3.14 or newer is recommended: it reads Codex's compressed chats by
-  itself. With an older Python, also install `zstd` (`brew install zstd` on a Mac).
-- Claude Code and Codex, each opened at least once
-- For Claude Code → Codex: the `codex` command (`npm i -g @openai/codex`)
+Everything runs on your machine. agent-sync has no accounts, no telemetry, makes no network
+requests of its own and stores no passwords or keys.
 
-In this README, `~` means your home folder: `/Users/<you>` on a Mac, `C:\Users\<you>` on Windows.
+## Features
 
-## Install
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/icons/two-way.svg" width="24" height="24" alt=""><br>
+      <b>Two-way sync</b><br>
+      Codex chats become native Claude Code sessions, history included. Claude Code chats go
+      into Codex through Codex's own importer.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/icons/fast.svg" width="24" height="24" alt=""><br>
+      <b>Within minutes</b><br>
+      Syncs every 2 minutes in the background and right after each Claude reply. A sync with
+      nothing to do takes under a second.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="assets/icons/safe.svg" width="24" height="24" alt=""><br>
+      <b>Safe by design</b><br>
+      Original chats are never deleted or rewritten. Chats open in Claude are left alone.
+      Settings are backed up before the first change.
+    </td>
+    <td valign="top">
+      <img src="assets/icons/sidebar.svg" width="24" height="24" alt=""><br>
+      <b>Both sidebars</b><br>
+      See which chats each app lists, and add the rest with one click or by dragging. New
+      chats can be added to the Claude sidebar automatically.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="assets/icons/columns.svg" width="24" height="24" alt=""><br>
+      <b>A clear dashboard</b><br>
+      Both apps side by side, grouped by project, with the status of every chat and a log of
+      what each sync did, in plain sentences.
+    </td>
+    <td valign="top">
+      <img src="assets/icons/local.svg" width="24" height="24" alt=""><br>
+      <b>Stays on your computer</b><br>
+      Reads and writes the chat files both apps already keep on disk. No cloud service in
+      between.
+    </td>
+  </tr>
+</table>
 
-### Mac
+## Quick start
 
-1. Open Terminal and run:
+### Requirements
 
-   ```bash
-   git clone https://github.com/junioralive/agent-sync.git ~/agent-sync
-   cd ~/agent-sync
-   ./install.sh
-   ```
+| Requirement | Details |
+|---|---|
+| **System** | macOS, or Windows 10 / 11 |
+| **Python** | 3.10 or newer. 3.14+ recommended: it reads Codex's compressed chats by itself (with an older Python, also install `zstd`) |
+| **Apps** | Claude Code and Codex, each opened at least once |
+| **For Claude → Codex** | The `codex` command: `npm i -g @openai/codex` |
 
-2. Open the dashboard to check that your chats appear in both columns:
+### macOS
 
-   ```bash
-   agent-sync dashboard
-   ```
+```bash
+git clone https://github.com/junioralive/agent-sync.git ~/agent-sync
+cd ~/agent-sync
+./install.sh
+```
+
+Then open the dashboard and check that your chats appear in both columns:
+
+```bash
+agent-sync dashboard
+```
 
 ### Windows
 
-> Windows support is new. It is built to match the Mac version but has not yet been tested on
-> many Windows PCs. If something does not work, please open an issue.
+> [!NOTE]
+> Windows support is new. It mirrors the macOS version but has had less real-world testing.
+> If something does not work, please [open an issue](https://github.com/junioralive/agent-sync/issues).
 
-1. Install [Python](https://www.python.org/downloads/) (tick "Add python.exe to PATH" in the
-   installer) and [Git](https://git-scm.com/download/win). Without Git, use **Code → Download ZIP**
-   on GitHub and unzip it to `C:\Users\<you>\agent-sync`.
-2. Open Command Prompt or PowerShell and run:
+1. Install [Python](https://www.python.org/downloads/) (tick **Add python.exe to PATH**) and
+   [Git](https://git-scm.com/download/win). No Git? Use **Code → Download ZIP** above and unzip
+   it to `C:\Users\<you>\agent-sync`.
+2. In Command Prompt:
 
    ```bat
    git clone https://github.com/junioralive/agent-sync.git %USERPROFILE%\agent-sync
@@ -82,170 +131,208 @@ In this README, `~` means your home folder: `/Users/<you>` on a Mac, `C:\Users\<
    install.cmd
    ```
 
-   In PowerShell, use `$HOME\agent-sync` in place of `%USERPROFILE%\agent-sync`, and `.\install.cmd`.
-3. Open a **new** terminal window (so it picks up the `agent-sync` command) and run:
+   In PowerShell, write `$HOME\agent-sync` and `.\install.cmd` instead.
+3. Open a **new** terminal window, so it finds the `agent-sync` command, and run
+   `agent-sync dashboard`.
 
-   ```bat
-   agent-sync dashboard
-   ```
+No administrator rights are needed: everything is installed for your Windows user only.
 
-No administrator rights are needed. Everything is installed for your Windows user only.
-
-### Options
-
-The first sync starts right away. With many chats it can take a few minutes; after that, each
-sync takes about a second.
-
-Add any of these options to `./install.sh` (Mac) or `install.cmd` (Windows). You can run the
-installer again later to change them:
-
-| Option | What it does |
-|---|---|
-| `--auto-sidebar` | Add new chats to the Claude desktop sidebar by themselves |
-| `--with-skills` | Share skills between Claude Code and Codex |
-| `--with-instructions` | Mirror `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` |
-| `--no-schedule` | No background sync every 2 minutes |
-| `--no-hook` | No sync when a Claude Code session starts or replies |
-
-### What the installer adds
-
-| | Mac | Windows |
-|---|---|---|
-| The `agent-sync` command | `~/.local/bin/agent-sync` | `~/.local/bin/agent-sync.cmd`, and that folder added to your PATH |
-| Sync every 2 minutes | launchd job `local.agent-sync` | Task Scheduler task `agent-sync`, runs without a window |
-| Sync when a Claude Code session starts and after each reply | Hooks in `~/.claude/settings.json` (backed up first) | Same |
-| Settings | `~/.config/agent-sync/config.json` | Same |
-
-A sync with nothing to do takes well under a second.
-
-### Update
-
-Mac:
-
-```bash
-cd ~/agent-sync
-git pull
-./install.sh
-```
-
-Windows:
-
-```bat
-cd %USERPROFILE%\agent-sync
-git pull
-install.cmd
-```
-
-The installer only changes what it owns and keeps your settings.
-
-## Use
-
-```bash
-agent-sync dashboard            # drag-and-drop dashboard in your browser
-agent-sync sync                 # sync now
-agent-sync status               # what is synced, what is waiting
-agent-sync list myapp           # find chats and their ids
-agent-sync import-folder myapp  # add every chat of a project folder to the Claude desktop sidebar
-agent-sync open-claude <id>     # open a chat in the Claude desktop app
-agent-sync open-codex <id>      # open a chat in the Codex app
-```
-
-### The dashboard
-
-Two columns, Codex and Claude Code, grouped by project folder like the apps' sidebars. Every
-chat card says the same things on both sides:
-
-- **Synced** (both apps have every message) or **Syncing soon** (new messages, on their way)
-- **Last message in Codex / Claude**, with the time
-- **In sidebar**, or an **Add to sidebar** button, for that column's app
-
-Drag a chat or a whole folder onto the other column to add it to that app's sidebar, or tick
-several and use the bar at the bottom. Filters show chats not synced yet, chats missing from
-either sidebar, and chats started in Codex or in Claude. **Activity** shows what each sync did,
-in plain sentences.
-
-It runs on `127.0.0.1` only. Every action needs a random token kept in agent-sync's state
-folder, and requests from other web addresses are refused, so websites cannot trigger it. App icons are
-read from the apps installed on your Mac (on Windows, a coloured dot is shown); agent-sync ships no logos.
-
-### The Claude desktop sidebar
-
-The Claude desktop app lists only the chats it has opened or imported. agent-sync's chats are
-always available to Claude Code (`claude --resume`), and you add them to the sidebar from the
-dashboard, with `agent-sync import-folder`, or automatically for new chats (`--auto-sidebar`).
-All of them use the app's own `claude://resume` link, so the Claude window opens each chat once as
-it is added. In Codex, every synced chat is in the sidebar unless you archived it; Add to sidebar
-restores it.
-
-## Safety
-
-- **Original chats are never deleted or rewritten.** agent-sync only writes the copies it made and
-  adds messages to the end of a chat.
-- **Open chats are left alone.** A chat open in Claude (desktop or CLI) is never written; its
-  new messages wait for the next sync after it closes.
-- **No duplicates or loops.** Copies are recognised by content and by each app's records:
-  an unused copy is never sent back, and a chat Codex imported from Claude comes back only with
-  the turns written inside Codex.
-- **Superseded copies are kept.** When an older duplicate copy is replaced, it is moved to
-  `~/.local/state/agent-sync/superseded` (Claude) or archived (Codex), not deleted.
-- **Settings are backed up** (`*.agent-sync.bak`) before agent-sync first changes them.
-- **Nothing leaves your computer.** No telemetry, no accounts, no tokens copied between the apps.
-
-## Limits
-
-- **Codex keeps its original.** When you continue a Codex chat in Claude, Codex gets a second
-  chat named "… · continued in Claude". Codex offers no way for another tool to add messages to
-  its original chat, so agent-sync does not try.
-- **Codex takes no more updates for a copy someone replied in.** That is Codex's rule. Once the
-  replies written in Codex have reached the Claude chat, agent-sync gives Codex a fresh copy of the
-  whole conversation and archives the old copy (archived chats can be restored in Codex). To do
-  this it removes that one chat's entry from Codex's import list
-  (`~/.codex/external_agent_session_imports.json`), after saving a backup of the list in
-  `~/.local/state/agent-sync/codex-ledger-backups`.
-- **Open chats wait.** A chat open in Claude is not written while it is open, so Codex's new
-  messages reach it right after you close it or switch chats.
-- **Very long Codex chats** keep their most recent 400,000 characters in Claude. The rest stays in Codex.
-- **Windows support is new** and has had less testing than the Mac version. Linux is not supported yet.
-
-## Uninstall
-
-Mac:
-
-```bash
-cd ~/agent-sync
-./uninstall.sh
-```
-
-Windows:
-
-```bat
-cd %USERPROFILE%\agent-sync
-uninstall.cmd
-```
-
-This stops the background sync and removes the `agent-sync` command, the Claude Code hooks, the
-mirrored instruction blocks and the skill links. On Windows it also takes the command's folder off
-your PATH if the installer added it. Your chats stay as they are, in both apps, including every
-copy agent-sync made. agent-sync's settings and state are kept, so installing again picks up where
-it left off.
-
-To also delete agent-sync's settings and state, add `--purge` (`./uninstall.sh --purge` or
-`uninstall.cmd --purge`). This deletes the folders `~/.config/agent-sync` and
-`~/.local/state/agent-sync`, which include the backups of Codex's import list and any duplicate
-copies agent-sync set aside.
-
-Then you can delete the `agent-sync` folder itself.
+> [!TIP]
+> The first sync starts right away. With many chats it can take a few minutes; after that each
+> sync takes about a second.
 
 ## How it works
 
-- `bin/agent-sync`: the command and the sync logic.
-- `vendor/leftoff`: [leftoff](https://github.com/ostiums/leftoff) by Vladimir Berestnev (MIT),
-  which writes Codex chats as Claude Code sessions. agent-sync's changes are listed in
-  [`vendor/leftoff/PATCHES.md`](vendor/leftoff/PATCHES.md).
-- `lib/codex_rpc.py`: a small client for `codex app-server`, used for Codex's importer.
-- `lib/oscompat.py`: the few things that differ between macOS and Windows.
-- `install.sh` / `uninstall.sh` (Mac) and `install.cmd` / `uninstall.cmd` with `lib/install_windows.py` (Windows).
-- `lib/dashboard`: the dashboard, using only the Python standard library.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/how-it-works-dark.svg">
+  <img src="assets/how-it-works-light.svg" alt="Codex and Claude Code on either side of agent-sync, with chats flowing both ways" width="100%">
+</picture>
+
+| | Codex → Claude Code | Claude Code → Codex |
+|---|---|---|
+| **How** | Writes each chat as a native Claude Code session in `~/.claude/projects` | Uses Codex's own importer (the `codex app-server` API) |
+| **New messages** | Added to the end of the same Claude chat, also after you continued it in Claude | Added to the same Codex chat. If someone replied inside Codex's copy, Codex gets a fresh, complete copy and the old one is archived |
+| **Speed** | About 2–4 minutes | About 2–4 minutes |
+| **Titles and folders** | Kept | Kept |
+| **Tool calls** | Shown as readable `[Codex tool: …]` blocks | Converted by Codex |
+
+`~` is your home folder: `/Users/<you>` on macOS, `C:\Users\<you>` on Windows.
+
+## The dashboard
+
+```bash
+agent-sync dashboard
+```
+
+Two columns, **Codex** and **Claude Code**, grouped by project folder like the apps' own sidebars.
+Every chat shows the same three things on both sides:
+
+| Shows | Meaning |
+|---|---|
+| **Sync status** | *Synced* (both apps have every message) or *Syncing soon* (new messages on their way) |
+| **Last message** | Which app the newest message was written in, and when |
+| **Sidebar** | *In sidebar*, or an *Add to sidebar* button for that column's app |
+
+Drag a chat or a whole folder onto the other column, or tick several and use the bar at the
+bottom. Filters show chats that are not synced yet, chats missing from either sidebar, and chats
+started in either app. **Activity** lists what each sync did.
+
+The dashboard listens on `127.0.0.1` only. Every action needs a random token, and requests from
+other web addresses are refused, so websites cannot trigger it.
+
+<details>
+<summary><b>Why the Claude window opens when chats are added to its sidebar</b></summary>
+<br>
+
+The Claude desktop app lists only chats it has opened or imported. agent-sync's chats are always
+available to Claude Code (`claude --resume`); to put them in the desktop sidebar, agent-sync uses
+the app's own `claude://resume` link, so the window opens each chat once, about 3 seconds each.
+In Codex, every synced chat is in the sidebar unless you archived it; *Add to sidebar* restores it.
+
+</details>
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `agent-sync dashboard` | Open the dashboard in your browser |
+| `agent-sync sync` | Sync now |
+| `agent-sync status` | Show what is synced and what is waiting |
+| `agent-sync list <word>` | Find chats and their ids |
+| `agent-sync import-folder <folder>` | Add every chat of one project folder to the Claude sidebar |
+| `agent-sync open-claude <id>` | Open a chat in the Claude desktop app |
+| `agent-sync open-codex <id>` | Open a chat in the Codex app |
+| `agent-sync config` | Show the settings |
+
+## Configuration
+
+Add any of these to `./install.sh` (macOS) or `install.cmd` (Windows). Run the installer again
+at any time to change them; it keeps everything else.
+
+| Option | Effect |
+|---|---|
+| `--auto-sidebar` | Add new chats to the Claude desktop sidebar by themselves, while the Claude app is open |
+| `--with-skills` | Share skills between `~/.claude/skills` and `~/.agents/skills` (read by Codex), as links |
+| `--with-instructions` | Mirror `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, inside clearly marked blocks |
+| `--no-schedule` | No background sync every 2 minutes |
+| `--no-hook` | No sync when a Claude Code session starts or replies |
+
+<details>
+<summary><b>What the installer adds</b></summary>
+<br>
+
+| | macOS | Windows |
+|---|---|---|
+| The `agent-sync` command | `~/.local/bin/agent-sync` | `~/.local/bin/agent-sync.cmd`, with that folder added to your PATH |
+| Sync every 2 minutes | launchd job `local.agent-sync` | Task Scheduler task `agent-sync`, without a window |
+| Sync when a session starts and after each reply | Claude Code hooks in `~/.claude/settings.json`, backed up first | Same |
+| Settings | `~/.config/agent-sync/config.json` | Same |
+| Logs and state | `~/.local/state/agent-sync` | Same |
+
+</details>
+
+## Safety
+
+- **Originals are never deleted or rewritten.** agent-sync writes only the copies it made, and
+  only adds messages to the end of a chat.
+- **Open chats are left alone.** A chat open in Claude (desktop or CLI) is never written while it
+  is open; its new messages arrive at the next sync after it closes.
+- **No duplicates, no loops.** Copies are recognised by content and by each app's own records.
+- **Nothing is thrown away.** Replaced copies are moved to `~/.local/state/agent-sync/superseded`
+  (Claude) or archived (Codex). Codex's import list is backed up before agent-sync changes it.
+- **Settings are backed up** (`*.agent-sync.bak`) before the first change.
+- **Nothing leaves your computer.** No telemetry, no accounts, no tokens copied between the apps.
+
+## Limitations
+
+- **Codex keeps its original.** When you continue a Codex chat in Claude, Codex shows a second
+  chat named "… · continued in Claude". Codex lets no other tool add messages to its original chat.
+- **Codex takes no more updates for a copy someone replied in.** Once those replies have reached
+  the Claude chat, agent-sync gives Codex a fresh copy of the whole conversation and archives the
+  old one, which you can restore in Codex.
+- **Very long Codex chats** keep their most recent 400,000 characters in Claude; the rest stays in Codex.
+- **Linux** is not supported yet.
+
+## FAQ
+
+<details>
+<summary><b>Does agent-sync send my chats anywhere?</b></summary>
+<br>
+
+No. It reads and writes files on your computer and talks only to the `codex` command running on
+your computer. The dashboard is served on `127.0.0.1` and is not reachable from other devices.
+
+</details>
+
+<details>
+<summary><b>Does it work with the CLIs and IDE extensions, not just the desktop apps?</b></summary>
+<br>
+
+Yes. Claude Code and Codex keep the same chat files whichever way you use them, and agent-sync
+works on those files.
+
+</details>
+
+<details>
+<summary><b>Codex suddenly shows a new copy of one of my chats. Why?</b></summary>
+<br>
+
+Codex stops taking updates for a copy once someone replies inside it. When the Claude chat then
+moves on, agent-sync gives Codex a fresh, complete copy and archives the old one, so Codex never
+falls behind. Nothing is deleted: the old copy is in Codex's archived chats.
+
+</details>
+
+<details>
+<summary><b>How do I see what agent-sync did?</b></summary>
+<br>
+
+Open **Activity** in the dashboard, run `agent-sync status`, or read the log at
+`~/.local/state/agent-sync/agent-sync.log`.
+
+</details>
+
+<details>
+<summary><b>Is this an official Anthropic or OpenAI tool?</b></summary>
+<br>
+
+No. agent-sync is an independent project, not made by, affiliated with or endorsed by Anthropic
+or OpenAI. It reads the chat files both apps keep on disk, and those formats can change with an
+app update.
+
+</details>
+
+## Update and uninstall
+
+| | macOS | Windows |
+|---|---|---|
+| **Update** | `cd ~/agent-sync && git pull && ./install.sh` | `cd %USERPROFILE%\agent-sync && git pull && install.cmd` |
+| **Uninstall** | `cd ~/agent-sync && ./uninstall.sh` | `cd %USERPROFILE%\agent-sync && uninstall.cmd` |
+
+Uninstalling stops the background sync and removes the command, the Claude Code hooks, the
+mirrored instruction blocks and the skill links (and, on Windows, the PATH entry the installer
+added). **Your chats stay as they are, in both apps.** Settings and state are kept, so installing
+again picks up where it left off.
+
+> [!WARNING]
+> `--purge` (`./uninstall.sh --purge` or `uninstall.cmd --purge`) also deletes
+> `~/.config/agent-sync` and `~/.local/state/agent-sync`, including the backups of Codex's import
+> list and any copies agent-sync set aside.
+
+Afterwards you can delete the `agent-sync` folder itself.
+
+## Development
+
+| Path | Purpose |
+|---|---|
+| `bin/agent-sync` | The command and the sync logic |
+| `lib/dashboard` | The dashboard, using only the Python standard library |
+| `lib/codex_rpc.py` | A small client for `codex app-server`, used for Codex's importer |
+| `lib/oscompat.py` | The few things that differ between macOS and Windows |
+| `install.sh`, `uninstall.sh` | Installer for macOS |
+| `install.cmd`, `uninstall.cmd`, `lib/install_windows.py` | Installer for Windows |
+| `docs/`, `tools/build_site.py` | The website and live demo (GitHub Pages); rebuild with `python3 tools/build_site.py` |
+| `vendor/leftoff` | [leftoff](https://github.com/ostiums/leftoff), which writes Codex chats as Claude Code sessions; changes listed in [`PATCHES.md`](vendor/leftoff/PATCHES.md) |
 
 Run the tests:
 
@@ -254,6 +341,10 @@ python3 -m unittest discover -s tests
 TZ=UTC python3 -m unittest discover -s vendor/leftoff/tests
 ```
 
-## License
+## Credits and license
 
-MIT. See [LICENSE](LICENSE). leftoff's license is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+agent-sync is released under the [MIT license](LICENSE). It includes
+[leftoff](https://github.com/ostiums/leftoff) by Vladimir Berestnev, also MIT; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+<sub>Not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.</sub>
