@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app" content="agent-sync-dashboard">
+<title>__APP_NAME__ · Codex ⇄ Claude Code</title>
+<style>
+  :root {
+    --bg: #171716; --panel: #1f1f1d; --card: #262624; --card-hover: #2d2d2b; --line: #33332f; --line-soft: #2a2a27;
+    --text: #ecebe6; --muted: #a3a29b; --faint: #75746d;
+    --claude: #d97757; --claude-soft: rgba(217,119,87,.13);
+    --codex: #8fb4ff; --codex-soft: rgba(143,180,255,.12);
+    --ok: #7cc47f; --ok-soft: rgba(124,196,127,.12);
+    --warn: #e5b45a; --warn-soft: rgba(229,180,90,.13);
+    --radius: 12px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; display: flex; flex-direction: column; overflow: hidden; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--codex); outline-offset: 2px; }
+
+  header { display: flex; align-items: center; gap: 14px; padding: 12px 22px; border-bottom: 1px solid var(--line-soft); }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .pair { display: flex; align-items: center; gap: 5px; flex: none; }
+  .pair img, .pair .ph { width: 30px; height: 30px; border-radius: 8px; }
+  .pair .swap { color: var(--faint); font-size: 13px; line-height: 1; }
+  .ph { display: inline-block; }
+  .brand-name { font-weight: 650; font-size: 16px; letter-spacing: -.01em; white-space: nowrap; }
+  .brand-sub { color: var(--faint); font-size: 12px; margin-top: 1px; }
+  .spacer { flex: 1; }
+  .sync-state { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .pulse.busy { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .btn { white-space: nowrap; border: 1px solid var(--line); background: var(--card); border-radius: 9px; padding: 7px 13px; font-weight: 550; transition: background .15s, border-color .15s; display: inline-flex; align-items: center; gap: 7px; }
+  .btn:hover { background: var(--card-hover); }
+  .btn.primary { background: var(--text); color: #171716; border-color: var(--text); }
+  .btn.primary:hover { background: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+
+  .toolbar { display: flex; align-items: center; gap: 12px; padding: 14px 22px 4px; flex-wrap: wrap; }
+  .search { position: relative; flex: 0 1 340px; min-width: 220px; }
+  .search input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 8px 34px; outline: none; }
+  .search input:focus { border-color: var(--muted); }
+  .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--faint); }
+  .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+  .seg button { border: 0; background: transparent; border-radius: 7px; padding: 5px 11px; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--card-hover); color: var(--text); }
+  .seg .n { color: var(--faint); margin-left: 5px; font-variant-numeric: tabular-nums; }
+  .seg button[aria-pressed="true"] .n { color: var(--muted); }
+  .seg .warn-n { color: var(--warn); }
+
+  main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 12px 22px 18px; min-height: 0; }
+  .col { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 0; position: relative; transition: border-color .15s, box-shadow .15s; }
+  .col-head { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line-soft); }
+  .col-head img, .col-head .ph { width: 24px; height: 24px; border-radius: 6px; flex: none; }
+  .col-title { font-weight: 620; font-size: 15px; }
+  .col-count { color: var(--faint); font-size: 12.5px; margin-left: auto; }
+  .col-body { overflow-y: auto; padding: 6px 10px 16px; flex: 1; }
+  .col.drop-ok { box-shadow: 0 0 0 2px var(--accent) inset; border-color: var(--accent); }
+  .col.drop-ok::after {
+    content: attr(data-drop); position: absolute; inset: 58px 12px 12px; border: 2px dashed var(--accent); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px;
+    background: color-mix(in srgb, var(--panel) 85%, transparent); font-weight: 600; font-size: 15px; pointer-events: none;
+  }
+  #codexCol { --accent: var(--codex); }
+  #claudeCol { --accent: var(--claude); }
+
+  .folder { margin-top: 6px; }
+  .folder-head { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; color: var(--muted); font-size: 13px; user-select: none; cursor: grab; }
+  .folder-head:hover { background: var(--card); color: var(--text); }
+  .folder-head .chev { transition: transform .15s; width: 14px; flex: none; }
+  .folder.closed .chev { transform: rotate(-90deg); }
+  .folder.closed .chats { display: none; }
+  .folder-head .name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-head .count { margin-left: auto; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+  .chats { display: flex; flex-direction: column; gap: 4px; padding-left: 8px; }
+
+  .chat { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 10px; background: var(--card); border: 1px solid transparent; border-radius: 10px; padding: 9px 11px; cursor: grab; transition: background .12s, border-color .12s; }
+  .chat:hover { background: var(--card-hover); }
+  .chat.selected { border-color: var(--muted); }
+  .chat.dragging { opacity: .35; }
+  .chat input { margin: 0; accent-color: var(--text); }
+  .chat .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat.faded .t { color: var(--muted); }
+  .chat .meta { color: var(--faint); font-size: 11.5px; margin-top: 3px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .chat .actions { opacity: 0; transition: opacity .12s; }
+  .chat:hover .actions, .chat:focus-within .actions { opacity: 1; }
+  .icon-btn { border: 1px solid var(--line); background: transparent; border-radius: 7px; padding: 3px 9px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .icon-btn:hover { color: var(--text); border-color: var(--muted); }
+  .chip { font-size: 10.5px; padding: 1px 7px; border-radius: 999px; font-weight: 550; white-space: nowrap; }
+  .c-claude { background: var(--claude-soft); color: var(--claude); }
+  .c-codex { background: var(--codex-soft); color: var(--codex); }
+  .c-ok { background: var(--ok-soft); color: var(--ok); }
+  .c-warn { background: var(--warn-soft); color: var(--warn); }
+  .c-muted { background: rgba(255,255,255,.055); color: var(--muted); }
+  .empty { color: var(--faint); text-align: center; padding: 48px 20px; line-height: 1.6; }
+
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 370px; max-width: 92vw; background: var(--panel); border-left: 1px solid var(--line); transform: translateX(105%); transition: transform .22s ease; z-index: 30; display: flex; flex-direction: column; box-shadow: -20px 0 50px rgba(0,0,0,.35); }
+  .drawer.open { transform: none; }
+  .drawer-head { display: flex; align-items: center; padding: 16px 18px; border-bottom: 1px solid var(--line-soft); }
+  .drawer-head h2 { margin: 0; font-size: 15px; font-weight: 620; }
+  .drawer-body { overflow-y: auto; padding: 14px 18px 24px; }
+  .explain { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0 0 6px; }
+  .explain ul { padding-left: 18px; margin: 8px 0 0; }
+  .explain li { margin-bottom: 6px; }
+  .explain b { color: var(--text); font-weight: 600; }
+  h4 { margin: 18px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--faint); font-weight: 650; }
+  .ev { display: grid; grid-template-columns: 42px 10px 1fr; gap: 8px; align-items: baseline; padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line-soft); }
+  .ev time { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .ev i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); align-self: center; }
+  .ev.claude i { background: var(--claude); } .ev.codex i { background: var(--codex); } .ev.warn i { background: var(--warn); }
+  .day { color: var(--faint); font-size: 12px; margin: 14px 0 2px; }
+  .job { background: var(--card); border-radius: 10px; padding: 10px 12px; margin: 12px 0 8px; }
+  .job-top { display: flex; justify-content: space-between; font-weight: 550; font-size: 13px; }
+  .bar { height: 4px; background: var(--line); border-radius: 4px; margin: 8px 0 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--text); transition: width .3s; }
+  .job-lines { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.3); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 25; }
+  .scrim.show { opacity: 1; pointer-events: auto; }
+
+  .selbar { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 150%); background: var(--text); color: #171716; border-radius: 12px; padding: 7px 7px 7px 16px; display: flex; gap: 8px; align-items: center; font-weight: 550; box-shadow: 0 14px 40px rgba(0,0,0,.5); transition: transform .2s; z-index: 20; }
+  .selbar.show { transform: translate(-50%, 0); }
+  .selbar button { border: 0; border-radius: 8px; padding: 7px 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .selbar img, .selbar .ph { width: 16px; height: 16px; border-radius: 4px; }
+  .selbar .to-claude { background: var(--claude); color: #fff; }
+  .selbar .to-codex { background: #1f2a44; color: #dfe8ff; }
+  .selbar .clear { background: transparent; color: #171716; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translate(-50%, -160%); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.45); transition: transform .2s; z-index: 40; max-width: 440px; }
+  .toast.show { transform: translate(-50%, 0); }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 22px; width: 440px; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h3 { margin: 0 0 8px; font-size: 16px; }
+  dialog p { color: var(--muted); line-height: 1.55; margin: 0 0 14px; }
+  dialog ul { margin: 0 0 18px; padding-left: 18px; max-height: 170px; overflow-y: auto; font-size: 13px; }
+  dialog .row { display: flex; justify-content: flex-end; gap: 8px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .brand-sub { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="pair" aria-hidden="true"><img src="/icon/codex.png" alt="" data-fallback="var(--codex)"><span class="swap">⇄</span><img src="/icon/claude.png" alt="" data-fallback="var(--claude)"></div>
+    <div><div class="brand-name">__APP_NAME__</div><div class="brand-sub">Keep Codex and Claude Code chats in sync</div></div>
+  </div>
+  <div class="spacer"></div>
+  <div class="sync-state"><span class="pulse" id="pulse"></span><span id="syncText">Checking…</span></div>
+  <button class="btn" id="activityBtn" aria-expanded="false">Activity</button>
+  <button class="btn primary" id="syncBtn">Sync now</button>
+</header>
+
+<div class="toolbar">
+  <div class="search">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search chats or folders" autocomplete="off" aria-label="Search chats or folders">
+  </div>
+  <div class="seg" role="group" aria-label="Show" id="filters"></div>
+</div>
+
+<main>
+  <section class="col" id="codexCol" data-target="codex" data-drop="Drop to send to Codex">
+    <div class="col-head"><img src="/icon/codex.png" alt="" data-fallback="var(--codex)"><span class="col-title">Codex</span><span class="col-count" id="codexCount"></span></div>
+    <div class="col-body" id="codexList"></div>
+  </section>
+  <section class="col" id="claudeCol" data-target="claude" data-drop="Drop to add to your Claude sidebar">
+    <div class="col-head"><img src="/icon/claude.png" alt="" data-fallback="var(--claude)"><span class="col-title">Claude Code</span><span class="col-count" id="claudeCount"></span></div>
+    <div class="col-body" id="claudeList"></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Sync activity">
+  <div class="drawer-head"><h2>Sync activity</h2><span class="spacer"></span><button class="icon-btn" id="closeDrawer">Close</button></div>
+  <div class="drawer-body">
+    <div class="explain">
+      Syncing runs on its own every 15 minutes and whenever you start a Claude chat.
+      <ul>
+        <li><b>Codex → Claude:</b> every Codex chat has one Claude copy. New Codex messages are added to that same chat, even after you continued it in Claude.</li>
+        <li><b>Claude → Codex:</b> Claude chats get one copy in Codex that stays up to date, until someone replies inside that Codex copy. Codex accepts no updates after that.</li>
+        <li><b>Sidebar:</b> Claude's desktop app only lists the chats you add. Drag them onto the Claude column.</li>
+      </ul>
+    </div>
+    <div id="jobs"></div>
+    <h4>Recent activity</h4>
+    <div id="events"></div>
+  </div>
+</aside>
+
+<div class="selbar" id="selbar">
+  <span id="selCount">0 selected</span>
+  <button class="to-claude" id="selClaude"><img src="/icon/claude.png" alt="" data-fallback="#fff">Add to Claude sidebar</button>
+  <button class="to-codex" id="selCodex"><img src="/icon/codex.png" alt="" data-fallback="#dfe8ff">Send to Codex</button>
+  <button class="clear" id="selClear">Clear</button>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<dialog id="confirm">
+  <h3 id="cTitle"></h3>
+  <p id="cText"></p>
+  <ul id="cList"></ul>
+  <div class="row"><button class="btn" id="cCancel">Cancel</button><button class="btn primary" id="cOk">Continue</button></div>
+</dialog>
+
+<script>
+const TOKEN = "__TOKEN__";
+let STATE = { items: [], events: [] };
+let FILTER = localStorage.getItem("agent-sync.filter") || "all";
+const selected = new Set();
+const closed = new Set(JSON.parse(localStorage.getItem("agent-sync.closed") || "[]"));
+let dragIds = [];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const byId = (id) => STATE.items.find((i) => i.id === id);
+const inCodex = (i) => i.origin === "codex" || i.inCodex;
+
+// Icons come from the installed apps; without one, a coloured square stands in.
+document.querySelectorAll("img[src^='/icon/']").forEach((img) => img.addEventListener("error", () => {
+  const ph = document.createElement("span"); ph.className = img.className + " ph";
+  ph.style.background = img.dataset.fallback || "var(--faint)"; img.replaceWith(ph);
+}));
+
+function when(ts) {
+  const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z");
+  if (isNaN(d)) return "";
+  const days = Math.floor((Date.now() - d) / 864e5);
+  if (days <= 0) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (days === 1) return "yesterday";
+  if (days < 7) return days + " days ago";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: days > 330 ? "numeric" : undefined });
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Agent-Sync-Token": TOKEN }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 403 && opt.method === "POST") {
+    // The page is older than the running dashboard: load it again and the action works.
+    toast("The dashboard was restarted. Reloading the page…");
+    setTimeout(() => location.reload(), 1200);
+    throw new Error("Reloading the page");
+  }
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3400);
+}
+
+const FILTERS = [
+  ["all", "All", () => true],
+  ["missing", "Not in Claude sidebar", (i) => !i.inDesktop],
+  ["fromCodex", "Started in Codex", (i) => i.origin === "codex" || i.source === "Continued from Codex"],
+  ["fromClaude", "Started in Claude", (i) => i.origin === "claude" && i.source !== "Continued from Codex"],
+  ["attention", "Codex not updating", (i) => i.codexReplied],
+];
+function renderFilters() {
+  $("filters").innerHTML = FILTERS.map(([key, label, fn]) => {
+    const n = STATE.items.filter(fn).length;
+    if (key === "attention" && !n) return "";
+    return `<button data-filter="${key}" aria-pressed="${FILTER === key}">${label}<span class="n ${key === "attention" ? "warn-n" : ""}">${n}</span></button>`;
+  }).join("");
+}
+function matches(i) {
+  const f = FILTERS.find(([k]) => k === FILTER) || FILTERS[0];
+  if (!f[2](i)) return false;
+  const q = $("q").value.trim().toLowerCase();
+  return !q || i.title.toLowerCase().includes(q) || i.cwd.toLowerCase().includes(q);
+}
+
+function group(items) {
+  const m = new Map();
+  for (const i of items) { if (!m.has(i.cwd)) m.set(i.cwd, []); m.get(i.cwd).push(i); }
+  return [...m.entries()].sort((a, b) => (b[1][0].last > a[1][0].last ? 1 : -1));
+}
+
+function chips(i, side) {
+  const c = [];
+  if (i.origin === "codex") c.push(`<span class="chip c-codex">${esc(i.source)}</span>`);
+  else if (i.source === "Continued from Codex") c.push(`<span class="chip c-codex">Codex</span>`);
+  else c.push(`<span class="chip c-claude">Claude</span>`);
+  if ((i.origin === "codex" && i.continued) || i.source === "Continued from Codex") c.push(`<span class="chip c-claude">continued in Claude</span>`);
+  if (side === "codex" && i.codexReplied) c.push(`<span class="chip c-warn" title="Someone replied inside the Codex copy, so Codex accepts no more updates from Claude. New Codex messages still reach the Claude chat.">Codex not updating</span>`);
+  if (side === "claude") c.push(i.inDesktop ? `<span class="chip c-ok">In sidebar</span>` : `<span class="chip c-muted">Not in sidebar</span>`);
+  return c.join("");
+}
+
+function chatHTML(i, side) {
+  const faded = side === "claude" && !i.inDesktop;
+  return `<div class="chat ${faded ? "faded" : ""} ${selected.has(i.id) ? "selected" : ""}" draggable="true" data-id="${esc(i.id)}" title="${esc(i.cwd)}">
+    <input type="checkbox" aria-label="Select ${esc(i.title)}" ${selected.has(i.id) ? "checked" : ""}>
+    <div style="min-width:0"><div class="t">${esc(i.title)}</div><div class="meta">${chips(i, side)}<span>${when(i.last)}</span></div></div>
+    <div class="actions"><button class="icon-btn" data-open="${side}">Open in ${side === "claude" ? "Claude" : "Codex"}</button></div>
+  </div>`;
+}
+
+function renderCol(el, items, side) {
+  const groups = group(items.filter(matches));
+  if (!groups.length) { el.innerHTML = `<div class="empty">${$("q").value ? "No chats match your search." : "Nothing here for this filter."}</div>`; return 0; }
+  el.innerHTML = groups.map(([cwd, list]) => {
+    const key = side + ":" + cwd;
+    const count = side === "claude" ? `${list.filter((i) => i.inDesktop).length} of ${list.length} in sidebar` : `${list.length} chat${list.length > 1 ? "s" : ""}`;
+    return `<div class="folder ${closed.has(key) ? "closed" : ""}" data-key="${esc(key)}">
+      <div class="folder-head" draggable="true" data-ids="${esc(list.map((i) => i.id).join(","))}" title="${esc(cwd)} · drag to move the whole folder">
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="name">${esc(list[0].folder)}</span><span class="count">${count}</span>
+      </div>
+      <div class="chats">${list.map((i) => chatHTML(i, side)).join("")}</div>
+    </div>`;
+  }).join("");
+  return groups.reduce((n, g) => n + g[1].length, 0);
+}
+
+function render() {
+  renderFilters();
+  const items = STATE.items;
+  const nCodex = renderCol($("codexList"), items.filter(inCodex), "codex");
+  const nClaude = renderCol($("claudeList"), items, "claude");
+  $("codexCount").textContent = `${nCodex} chat${nCodex === 1 ? "" : "s"}`;
+  $("claudeCount").textContent = `${nClaude} chat${nClaude === 1 ? "" : "s"} · ${items.filter((i) => i.inDesktop).length} in sidebar`;
+  if (!running.size) $("syncText").textContent = STATE.lastSync ? `Last synced at ${STATE.lastSync}` : "Not synced yet";
+  renderEvents();
+  updateSelbar();
+}
+
+function renderEvents() {
+  let day = null;
+  const today = new Date().toLocaleDateString("en-CA");
+  $("events").innerHTML = (STATE.events || []).map((e) => {
+    const head = e.day !== day ? `<div class="day">${e.day === today ? "Today" : esc(e.day)}</div>` : "";
+    day = e.day;
+    return `${head}<div class="ev ${esc(e.kind)}"><time>${esc(e.time)}</time><i></i><span>${esc(e.text)}</span></div>`;
+  }).join("") || `<p class="explain">Nothing has changed yet.</p>`;
+}
+
+function updateSelbar() {
+  $("selCount").textContent = `${selected.size} selected`;
+  $("selbar").classList.toggle("show", selected.size > 0);
+}
+
+async function refresh() {
+  try { STATE = await api("/api/state"); render(); }
+  catch (e) { toast("Could not load chats: " + e.message); }
+}
+
+function confirmMove(title, text, ids) {
+  return new Promise((resolve) => {
+    const d = $("confirm");
+    $("cTitle").textContent = title; $("cText").textContent = text;
+    $("cList").innerHTML = ids.slice(0, 40).map((id) => `<li>${esc(byId(id)?.title || id)}</li>`).join("") + (ids.length > 40 ? `<li>…and ${ids.length - 40} more</li>` : "");
+    const done = (v) => { d.close(); resolve(v); };
+    $("cOk").onclick = () => done(true); $("cCancel").onclick = () => done(false); d.oncancel = () => resolve(false);
+    d.showModal(); $("cOk").focus();
+  });
+}
+
+async function moveTo(target, ids) {
+  ids = [...new Set(ids)];
+  if (target === "claude") {
+    const todo = ids.filter((id) => !byId(id)?.inDesktop);
+    if (!todo.length) return toast("Already in your Claude sidebar.");
+    if (!(await confirmMove(`Add ${todo.length} chat${todo.length > 1 ? "s" : ""} to your Claude sidebar?`,
+      "The Claude window opens each chat as it is added, about 3 seconds each. Each one keeps a background process for up to 30 minutes.", todo))) return;
+    startJob(await api("/api/to-desktop", { ids: todo }));
+  } else {
+    const todo = ids.filter((id) => { const i = byId(id); return i && i.origin === "claude" && !i.inCodex; });
+    const skipped = ids.length - todo.length;
+    if (!todo.length) return toast("Those chats are already in Codex.");
+    if (!(await confirmMove(`Send ${todo.length} chat${todo.length > 1 ? "s" : ""} to Codex?`,
+      "Codex's own importer makes a copy in Codex and keeps it updated. The Claude chat stays as it is." + (skipped ? ` ${skipped} already in Codex will be skipped.` : ""), todo))) return;
+    startJob(await api("/api/to-codex", { ids: todo }));
+  }
+  selected.clear(); updateSelbar();
+}
+
+const running = new Set();
+const JOB_NAMES = { "sync": "Syncing", "to-desktop": "Adding to Claude sidebar", "to-codex": "Sending to Codex" };
+function startJob(job) { running.add(job.id); setBusy(true); pollJobs(); }
+function setBusy(b) { $("pulse").classList.toggle("busy", b); if (b) $("syncText").textContent = "Syncing…"; }
+function plain(line) {
+  const m = line.match(/^(added to Claude sidebar|sent to Claude sidebar|already in sidebar|would add to Claude sidebar): ([0-9a-f-]{36})$/);
+  return m ? `${m[1][0].toUpperCase() + m[1].slice(1)}: ${byId(m[2])?.title || m[2]}` : line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, "");
+}
+
+async function pollJobs() {
+  const { jobs } = await api("/api/jobs");
+  const mine = jobs.filter((j) => running.has(j.id));
+  $("jobs").innerHTML = mine.map((j) => {
+    const pct = j.total ? Math.round((j.done / j.total) * 100) : 40;
+    return `<div class="job"><div class="job-top"><span>${JOB_NAMES[j.kind] || j.kind}</span><span style="color:var(--muted);font-weight:400">${j.done}/${j.total || 1}</span></div>
+      <div class="bar"><div style="width:${pct}%"></div></div><div class="job-lines">${esc(j.lines.slice(-4).map(plain).join("\n")).replace(/\n/g, "<br>")}</div></div>`;
+  }).join("");
+  for (const j of mine) if (j.status !== "running") { running.delete(j.id); toast(`${JOB_NAMES[j.kind]}: ${j.status === "done" ? "done" : "failed"}`); refresh(); }
+  if (running.size) setTimeout(pollJobs, 1200); else { setBusy(false); $("jobs").innerHTML = ""; }
+}
+
+function drawer(open) {
+  $("drawer").classList.toggle("open", open); $("scrim").classList.toggle("show", open);
+  $("activityBtn").setAttribute("aria-expanded", open);
+}
+$("activityBtn").onclick = () => drawer(!$("drawer").classList.contains("open"));
+$("closeDrawer").onclick = () => drawer(false);
+$("scrim").onclick = () => drawer(false);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") drawer(false); });
+
+document.addEventListener("click", async (e) => {
+  const f = e.target.closest("[data-filter]");
+  if (f) { FILTER = f.dataset.filter; localStorage.setItem("agent-sync.filter", FILTER); render(); return; }
+  const open = e.target.closest("[data-open]");
+  if (open) {
+    const id = open.closest(".chat").dataset.id;
+    try { await api("/api/open", { target: open.dataset.open, id }); toast(open.dataset.open === "claude" ? "Opening in Claude…" : "Opening in Codex…"); }
+    catch (err) { toast(err.message); }
+    return;
+  }
+  const head = e.target.closest(".folder-head");
+  if (head) {
+    const fo = head.parentElement; fo.classList.toggle("closed");
+    fo.classList.contains("closed") ? closed.add(fo.dataset.key) : closed.delete(fo.dataset.key);
+    localStorage.setItem("agent-sync.closed", JSON.stringify([...closed]));
+    return;
+  }
+  const chat = e.target.closest(".chat");
+  if (chat) {
+    const id = chat.dataset.id;
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    document.querySelectorAll(`.chat[data-id="${CSS.escape(id)}"]`).forEach((c) => { c.classList.toggle("selected", selected.has(id)); c.querySelector("input").checked = selected.has(id); });
+    updateSelbar();
+  }
+});
+
+document.addEventListener("dragstart", (e) => {
+  const chat = e.target.closest?.(".chat"), head = e.target.closest?.(".folder-head");
+  if (chat) dragIds = selected.has(chat.dataset.id) ? [...selected] : [chat.dataset.id];
+  else if (head) dragIds = head.dataset.ids.split(",");
+  else return;
+  e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", dragIds.join(","));
+  (chat || head).classList.add("dragging");
+  const from = e.target.closest(".col").dataset.target;
+  document.querySelectorAll(".col[data-target]").forEach((c) => (c.dataset.accept = c.dataset.target !== from ? "1" : ""));
+});
+document.addEventListener("dragend", (e) => { e.target.classList?.remove("dragging"); document.querySelectorAll(".col").forEach((c) => c.classList.remove("drop-ok")); });
+document.querySelectorAll(".col[data-target]").forEach((col) => {
+  col.addEventListener("dragover", (e) => { if (dragIds.length && col.dataset.accept === "1") { e.preventDefault(); col.classList.add("drop-ok"); } });
+  col.addEventListener("dragleave", (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove("drop-ok"); });
+  col.addEventListener("drop", (e) => { e.preventDefault(); col.classList.remove("drop-ok"); const ids = dragIds; dragIds = []; moveTo(col.dataset.target, ids).catch((err) => toast(err.message)); });
+});
+
+$("selClaude").onclick = () => moveTo("claude", [...selected]).catch((e) => toast(e.message));
+$("selCodex").onclick = () => moveTo("codex", [...selected]).catch((e) => toast(e.message));
+$("selClear").onclick = () => { selected.clear(); render(); };
+$("q").addEventListener("input", render);
+$("syncBtn").onclick = async () => {
+  $("syncBtn").disabled = true;
+  try { startJob(await api("/api/sync", {})); }
+  catch (e) { toast(e.message); }
+  setTimeout(() => ($("syncBtn").disabled = false), 1500);
+};
+
+refresh();
+setInterval(() => { if (!running.size) refresh(); }, 30000);
+</script>
+</body>
+</html>

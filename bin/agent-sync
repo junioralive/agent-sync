@@ -1,0 +1,586 @@
+#!/usr/bin/env python3
+"""agent-sync: keep Codex and Claude Code chats in sync, both ways, on your own Mac.
+
+Directions
+  Codex -> Claude : a patched copy of leftoff (vendor/leftoff) writes each Codex chat as a native
+                    Claude Code session in ~/.claude/projects. New Codex messages are added to the
+                    end of that same Claude chat, also after it was continued in Claude.
+  Claude -> Codex : Codex's own app-server API `externalAgentConfig/import` (SESSIONS). Codex keeps
+                    one copy per Claude chat and adds new messages to it, until someone replies in
+                    that copy inside Codex; from then on Codex ignores updates for it.
+
+Loop prevention
+  * Claude sessions that are unused copies of Codex chats are never sent back to Codex.
+  * Codex threads imported from Claude are only mirrored back for turns run inside Codex.
+  * Chats open in Claude are never written; chats touched in the last few minutes wait a run.
+
+Never deletes an original conversation. Sends nothing over the network itself.
+
+Usage: agent-sync [sync|status|to-claude|to-codex|skills|instructions] [--quiet] [--dry-run]
+       agent-sync dashboard                 open the drag-and-drop dashboard in your browser
+       agent-sync list [word]               list synced chats and their ids
+       agent-sync import-folder <folder>    add every chat of one project folder to the Claude sidebar
+       agent-sync open-claude <id>          open a chat in the Claude desktop app
+       agent-sync open-codex <id>           open a chat in the Codex app
+       agent-sync config                    show settings (~/.config/agent-sync/config.json)
+       agent-sync version
+"""
+from __future__ import annotations
+
+import fcntl
+import fnmatch
+import json
+from datetime import datetime
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+VERSION = "0.1.0"
+HOME = Path.home()
+ROOT = Path(__file__).resolve().parent.parent
+LEFTOFF = ROOT / "vendor" / "leftoff" / "leftoff.py"
+RPC = ROOT / "lib" / "codex_rpc.py"
+DASHBOARD = ROOT / "lib" / "dashboard" / "server.py"
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+CODEX = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+STATE_DIR = Path(os.environ.get("AGENT_SYNC_STATE_DIR") or HOME / ".local/state/agent-sync")
+CONFIG_PATH = Path(os.environ.get("AGENT_SYNC_CONFIG") or HOME / ".config/agent-sync/config.json")
+LOG = STATE_DIR / "agent-sync.log"
+LEFTOFF_STATE = STATE_DIR / "leftoff-imports.json"
+UPSTREAM_LEFTOFF_STATE = HOME / ".local/state/leftoff/imports.json"
+LEDGER = CODEX / "external_agent_session_imports.json"
+PY = sys.executable or "python3"
+
+DEFAULT_CONFIG = {
+    "skills": False,          # share skills between ~/.claude/skills and ~/.agents/skills (symlinks)
+    "instructions": False,    # mirror global CLAUDE.md <-> ~/.codex/AGENTS.md (marked blocks)
+    "skip_skills": [],        # skill folder names or patterns never linked, e.g. "caveman*"
+    "quiet_minutes": 10,      # leave Claude chats touched this recently for the next run
+}
+# Codex's own built-in skills, which mean nothing to Claude.
+SKILL_SKIP_ALWAYS = {"codex-primary-runtime", "hatch-pet", ".system"}
+QUIET = False
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULT_CONFIG)
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            cfg.update({k: v for k, v in data.items() if k in DEFAULT_CONFIG})
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+CONFIG = load_config()
+QUIET_MINUTES = float(os.environ.get("AGENT_SYNC_QUIET_MINUTES", CONFIG["quiet_minutes"]))
+
+
+def log(msg: str) -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+    if not QUIET:
+        print(msg)
+
+
+def read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ------------------------------------------------------------------ Codex -> Claude
+def to_claude(dry_run: bool) -> None:
+    if dry_run:
+        log("to-claude: dry run, skipping leftoff sync")
+        return
+    if not LEFTOFF_STATE.exists() and UPSTREAM_LEFTOFF_STATE.exists():
+        # Someone already used leftoff on its own: start from its record, so the chats it wrote
+        # are recognised instead of being written a second time.
+        LEFTOFF_STATE.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(UPSTREAM_LEFTOFF_STATE, LEFTOFF_STATE)
+    env = dict(os.environ, PYTHONUTF8="1", LEFTOFF_STATE=str(LEFTOFF_STATE),
+               LEFTOFF_SUPERSEDED_DIR=str(STATE_DIR / "superseded"))
+    r = subprocess.run([PY, str(LEFTOFF), "sync"], capture_output=True, text=True, env=env)
+    out = (r.stdout.strip() or r.stderr.strip()).splitlines()
+    log(f"to-claude: {out[-1] if out else 'no output'} (rc={r.returncode})")
+
+
+# ------------------------------------------------------------------ Claude -> Codex
+def _leftoff_copies() -> dict[str, int]:
+    """Claude session id -> lines leftoff wrote, for every session leftoff created."""
+    st = read_json(LEFTOFF_STATE)
+    return {v["session_id"]: int(v.get("lines_written", 0)) for k, v in st.items()
+            if k != "__sources__" and isinstance(v, dict) and v.get("session_id")}
+
+
+MOVED_PREFIX = "[This chat was moved from "
+
+
+def _is_unused_copy(path: Path, lines_written: int | None) -> bool:
+    """A leftoff copy of a Codex chat with no real Claude reply in it. Recognised by content too,
+    so a copy leftoff no longer tracks is still never sent back to Codex. Desktop-app bookkeeping
+    lines do not count as use."""
+    if lines_written is not None and _count_lines(path) <= lines_written:
+        return True
+    first_user, real_reply = None, False
+    with open(path, "rb") as f:
+        for raw in f:
+            if b'"user"' not in raw and b'"assistant"' not in raw:
+                continue
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict) or rec.get("isMeta"):
+                continue
+            msg = rec.get("message") or {}
+            if rec.get("type") == "assistant" and msg.get("model") not in (None, "<synthetic>"):
+                real_reply = True
+                break
+            if rec.get("type") == "user" and first_user is None:
+                c = msg.get("content")
+                first_user = c if isinstance(c, str) else next(
+                    (b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text"), "")
+    is_copy = lines_written is not None or (first_user or "").startswith(MOVED_PREFIX)
+    return is_copy and not real_reply
+
+
+def _count_lines(path: Path) -> int:
+    with open(path, "rb") as f:
+        return sum(1 for _ in f)
+
+
+def _session_summary(path: Path) -> tuple[str | None, str | None, int, bool]:
+    """(cwd, title, line count, has a real user turn) for a Claude transcript."""
+    cwd = title = None
+    first_user = None
+    lines = 0
+    with open(path, "rb") as f:
+        for raw in f:
+            lines += 1
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("type") == "custom-title" and rec.get("customTitle"):
+                title = rec["customTitle"]
+            elif rec.get("type") in ("summary", "ai-title") and not title:
+                title = rec.get("summary") or rec.get("aiTitle") or title
+            if rec.get("cwd") and not cwd:
+                cwd = rec["cwd"]
+            if first_user is None and rec.get("type") == "user" and not rec.get("isMeta") \
+                    and not rec.get("isSidechain"):
+                c = (rec.get("message") or {}).get("content")
+                text = c if isinstance(c, str) else next(
+                    (b.get("text") for b in c or [] if isinstance(b, dict) and b.get("type") == "text"), None)
+                if text and not text.startswith("<"):
+                    first_user = text.strip().splitlines()[0][:80]
+    return cwd, title or first_user, lines, first_user is not None
+
+
+_LEFTOFF_MOD = None
+
+
+def _leftoff():
+    """leftoff as a module (its rollout reader knows .zst and paginated threads)."""
+    global _LEFTOFF_MOD
+    if _LEFTOFF_MOD is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("leftoff", LEFTOFF)
+        _LEFTOFF_MOD = importlib.util.module_from_spec(spec)
+        sys.modules["leftoff"] = _LEFTOFF_MOD
+        spec.loader.exec_module(_LEFTOFF_MOD)
+    return _LEFTOFF_MOD
+
+
+def codex_twin_has_own_turns(thread_id: str) -> bool:
+    """True once someone replied inside Codex's copy of a Claude chat. Codex then stops taking
+    updates for it from Claude (it ignores the import without an error)."""
+    lo = _leftoff()
+    for root, pat in ((CODEX / "sessions", f"*/*/*/rollout-*{thread_id}*.jsonl*"),
+                      (CODEX / "archived_sessions", f"rollout-*{thread_id}*.jsonl*")):
+        for f in root.glob(pat):
+            try:
+                if any(b'"turn_context"' in line for line in lo._open_lines(f)):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def codex_is_behind(path: Path, rec: dict) -> bool:
+    """True if the Claude chat has turns written in Claude after Codex last imported it.
+    Turns that came from Codex (marked by the sync) do not count: Codex already has them."""
+    since = float(rec.get("imported_at") or 0)
+    try:
+        lines = path.open(encoding="utf-8")
+    except OSError:
+        return False
+    with lines:
+        for line in lines:
+            if '"user"' not in line and '"assistant"' not in line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("type") not in ("user", "assistant") or r.get("isMeta") or "agentSync" in r or "tandem" in r:
+                continue
+            try:
+                ts = datetime.fromisoformat(str(r.get("timestamp", "")).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if ts > since:
+                return True
+    return False
+
+
+TITLE_PREFIXES = ("⬡ ChatGPT: ", "⬡ Codex: ")
+
+
+def codex_title(title: str) -> str:
+    """Codex's name for a Claude chat: a chat that came from Codex says it was continued in Claude."""
+    for pre in TITLE_PREFIXES:
+        if title.startswith(pre):
+            return f"{title[len(pre):]} · continued in Claude"
+    return title
+
+
+def claude_candidates() -> tuple[list[dict], dict]:
+    ledger = {r.get("source_path"): r for r in read_json(LEDGER).get("records", []) if isinstance(r, dict)}
+    copies = _leftoff_copies()
+    now = time.time()
+    picked, why = [], {"unchanged": 0, "leftoff_copy": 0, "recent": 0, "empty": 0, "codex_has_replies": 0}
+    for path in sorted((CLAUDE / "projects").glob("*/*.jsonl")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        rec = ledger.get(str(path))
+        if rec and int(rec.get("source_modified_at") or 0) == st.st_mtime_ns:
+            why["unchanged"] += 1
+            continue
+        sid = path.stem
+        if rec and rec.get("imported_thread_id") and codex_twin_has_own_turns(rec["imported_thread_id"]):
+            if codex_is_behind(path, rec):
+                why["codex_has_replies"] += 1  # Codex won't take more; Codex's new turns still reach this chat
+            else:
+                why["unchanged"] += 1  # only Codex's own replies were added here; Codex has them
+            continue
+        if _is_unused_copy(path, copies.get(sid)):
+            why["leftoff_copy"] += 1  # a Codex thread's copy that nobody has continued in Claude
+            continue
+        if now - st.st_mtime < QUIET_MINUTES * 60:
+            why["recent"] += 1
+            continue
+        cwd, title, lines, has_user = _session_summary(path)
+        if not has_user:
+            why["empty"] += 1
+            continue
+        if not cwd or not os.path.isdir(cwd):
+            cwd = str(HOME)
+        picked.append({"path": str(path), "cwd": cwd, "title": codex_title(title or "")})
+    return picked, why
+
+
+def to_codex(dry_run: bool) -> None:
+    picked, why = claude_candidates()
+    log(f"to-codex: {len(picked)} to import; skipped {why}")
+    if not picked or dry_run:
+        for p in picked:
+            log(f"  would import: {p['title']!r} ({p['path']})")
+        return
+    params = {"migrationItems": [{"itemType": "SESSIONS", "description": "agent-sync: Claude Code sessions",
+                                  "cwd": None, "details": {"sessions": picked}}],
+              "source": "agent-sync"}
+    env = dict(os.environ, RPC_TIMEOUT="1800", RPC_DRAIN="900")
+    r = subprocess.run([PY, str(RPC), "--spawn", "externalAgentConfig/import", json.dumps(params)],
+                       capture_output=True, text=True, env=env, cwd="/tmp")
+    done = [l for l in r.stderr.splitlines() if "import/completed" in l]
+    if done:
+        res = json.loads(done[-1])["params"]["itemTypeResults"][0]
+        log(f"to-codex: imported {len(res['successes'])}, failed {len(res['failures'])}")
+        for fail in res["failures"]:
+            log(f"  failure: {json.dumps(fail)[:400]}")
+    else:
+        log(f"to-codex: no completion event (rc={r.returncode}) {r.stderr[-400:]!r}")
+
+
+# ------------------------------------------------------------------ skills
+def _link(src: Path, dst: Path, dry_run: bool) -> bool:
+    if dst.exists() or dst.is_symlink():
+        return False
+    if not dry_run:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.symlink_to(src, target_is_directory=True)
+    log(f"skills: link {dst} -> {src}")
+    return True
+
+
+def _skip_skill(name: str) -> bool:
+    return name in SKILL_SKIP_ALWAYS or any(fnmatch.fnmatch(name, pat) for pat in CONFIG["skip_skills"])
+
+
+def sync_skills(dry_run: bool) -> None:
+    """Share skills by symlink (one source of truth, edits show up on both sides)."""
+    claude_skills = CLAUDE / "skills"
+    agents_skills = HOME / ".agents/skills"  # read by Codex
+    n = 0
+    # Codex/shared -> Claude
+    for root in (CODEX / "skills", agents_skills):
+        for d in sorted(root.glob("*")) if root.is_dir() else []:
+            name = d.name
+            if not (d / "SKILL.md").exists() or _skip_skill(name):
+                continue
+            n += _link(d.resolve(), claude_skills / name, dry_run)
+    # Claude -> Codex (via ~/.agents/skills), only Claude's own skills
+    for d in sorted(claude_skills.glob("*")) if claude_skills.is_dir() else []:
+        if d.is_symlink() or not (d / "SKILL.md").exists() or _skip_skill(d.name):
+            continue
+        if (CODEX / "skills" / d.name).exists() or (agents_skills / d.name).exists():
+            continue
+        n += _link(d.resolve(), agents_skills / d.name, dry_run)
+    log(f"skills: {n} new link(s)")
+
+
+# ------------------------------------------------------------------ user-level instructions
+BEGIN = "<!-- agent-sync:begin (mirrored from {src}; edit the source, not this block) -->"
+END = "<!-- agent-sync:end -->"
+# Blocks written under the earlier name (agent-sync) are recognised and replaced.
+BEGIN_PREFIXES = ("<!-- agent-sync:begin", "<!-- tandem:begin")
+END_PREFIXES = ("<!-- agent-sync:end", "<!-- tandem:end")
+
+
+def _strip_block(text: str) -> str:
+    out, skip = [], False
+    for line in text.splitlines():
+        if line.startswith(BEGIN_PREFIXES):
+            skip = True
+            continue
+        if line.startswith(END_PREFIXES):
+            skip = False
+            continue
+        if not skip:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+def _put_block(path: Path, src: str, body: str, dry_run: bool) -> bool:
+    current = path.read_text(encoding="utf-8") if path.exists() else ""
+    own = _strip_block(current)
+    new = (own + "\n\n" if own else "") + BEGIN.format(src=src) + "\n" + body.strip() + "\n" + END + "\n"
+    if new == current:
+        return False
+    if not dry_run:
+        backup = path.with_name(path.name + ".agent-sync.bak")
+        if path.exists() and not backup.exists():
+            backup.write_text(current, encoding="utf-8")
+        path.write_text(new, encoding="utf-8")
+    log(f"instructions: updated {path}")
+    return True
+
+
+def sync_instructions(dry_run: bool) -> None:
+    """Claude's own global CLAUDE.md text -> block in Codex AGENTS.md; Codex AGENTS.md -> @import in CLAUDE.md."""
+    claude_md, agents_md = CLAUDE / "CLAUDE.md", CODEX / "AGENTS.md"
+    claude_own = _strip_block(claude_md.read_text(encoding="utf-8")) if claude_md.exists() else ""
+    codex_own = _strip_block(agents_md.read_text(encoding="utf-8")) if agents_md.exists() else ""
+    if claude_own:
+        _put_block(agents_md, str(claude_md), claude_own, dry_run)
+    if codex_own:
+        # Claude expands @imports; reference the files so edits in Codex show up live.
+        refs = [ln.strip() for ln in codex_own.splitlines() if ln.strip().startswith("@")]
+        body = "\n".join(refs) if refs and len(refs) == len([l for l in codex_own.splitlines() if l.strip()]) \
+            else f"@{agents_md}"
+        _put_block(claude_md, str(agents_md), body, dry_run)
+
+
+# ------------------------------------------------------------------ open in the other agent
+def _resolve(arg: str) -> tuple[str | None, str | None]:
+    """(claude session id, codex thread id) for an id from either side."""
+    st = read_json(LEFTOFF_STATE)
+    if arg in st and isinstance(st[arg], dict):
+        return st[arg].get("session_id"), arg
+    for cid, v in st.items():
+        if isinstance(v, dict) and v.get("session_id") == arg:
+            return arg, cid
+    for r in read_json(LEDGER).get("records", []):
+        if r.get("imported_thread_id") == arg:
+            return Path(r["source_path"]).stem, arg
+        if Path(r.get("source_path", "")).stem == arg:
+            return arg, r.get("imported_thread_id")
+    return None, None
+
+
+def open_in(target: str, arg: str) -> int:
+    claude_id, codex_id = _resolve(arg)
+    if target == "claude":
+        sid = claude_id or arg
+        subprocess.run(["open", f"claude://resume?session={sid}"])
+        log(f"opened Claude desktop session for {sid} (terminal alternative: claude --resume {sid})")
+    else:
+        tid = codex_id or arg
+        subprocess.run(["open", f"codex://threads/{tid}"])
+        log(f"opened Codex thread {tid} (terminal alternative: codex resume {tid})")
+    return 0
+
+
+# ------------------------------------------------------------------ list
+def list_chats(term: str = "") -> int:
+    """Every synced chat, newest first, with the id to pass to open-claude / open-codex."""
+    rows = []
+    st = read_json(LEFTOFF_STATE)
+    for cid, v in st.items():
+        if cid == "__sources__" or not isinstance(v, dict) or not v.get("session_id"):
+            continue
+        hits = list((CLAUDE / "projects").glob(f"*/{v['session_id']}.jsonl"))
+        if not hits:
+            continue
+        title, cwd, last = "", "", ""
+        try:
+            with open(hits[0], "rb") as f:
+                for raw in f:
+                    rec = json.loads(raw)
+                    if rec.get("type") == "custom-title":
+                        title = rec.get("customTitle", "")
+                    if not cwd and rec.get("cwd"):
+                        cwd = rec["cwd"]
+                    if rec.get("type") in ("user", "assistant") and rec.get("timestamp"):
+                        last = max(last, rec["timestamp"])
+        except (OSError, ValueError):
+            pass
+        rows.append((last or "0", "Codex ", title, cwd, v["session_id"]))
+    for r in read_json(LEDGER).get("records", []):
+        path = Path(r.get("source_path", ""))
+        if path.exists():
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(path.stat().st_mtime))
+            rows.append((stamp, "Claude", r.get("title") or "", "", path.stem))
+    rows.sort(reverse=True)
+    term = term.lower()
+    shown = 0
+    for mtime, origin, title, cwd, sid in rows:
+        if term and term not in title.lower() and term not in cwd.lower():
+            continue
+        day = str(mtime)[:10]
+        print(f"{day}  from {origin}  {sid}  {title[:70]}")
+        shown += 1
+    print(f"\n{shown} chat(s). Open one with:  agent-sync open-claude ID   or   agent-sync open-codex ID")
+    return 0
+
+
+# ------------------------------------------------------------------ desktop import by folder
+DESKTOP_SESSIONS = HOME / "Library/Application Support/Claude/claude-code-sessions"
+
+
+def _in_desktop(sid: str) -> bool:
+    return any(DESKTOP_SESSIONS.glob(f"*/*/local_{sid}.json"))
+
+
+def import_folder(folder: str, dry_run: bool) -> int:
+    """Bring every synced chat whose project folder matches into the Claude desktop sidebar,
+    using the desktop app's own resume link. Skips chats the desktop app already has."""
+    want = os.path.realpath(os.path.expanduser(folder)) if ("/" in folder or folder.startswith("~")) else None
+    name = folder.rstrip("/").lower()
+    picked = []
+    for path in sorted((CLAUDE / "projects").glob("*/*.jsonl")):
+        cwd = None
+        try:
+            with open(path, "rb") as f:
+                for raw in f:
+                    rec = json.loads(raw)
+                    if rec.get("cwd"):
+                        cwd = rec["cwd"]
+                        break
+        except (OSError, ValueError):
+            continue
+        if not cwd:
+            continue
+        hit = (os.path.realpath(cwd) == want) if want else (Path(cwd).name.lower() == name)
+        if hit:
+            picked.append((path.stem, cwd))
+    if not picked:
+        print(f"No synced chats found for folder {folder!r}. Try: agent-sync list {Path(folder).name}")
+        return 1
+    for sid, cwd in picked:
+        if _in_desktop(sid):
+            print(f"already in Claude desktop: {sid} ({cwd})")
+            continue
+        if dry_run:
+            print(f"would import: {sid} ({cwd})")
+            continue
+        subprocess.run(["open", f"claude://resume?session={sid}"])
+        log(f"desktop import: {sid} ({cwd})")
+        time.sleep(3)  # let the app finish one import before the next
+    return 0
+
+
+# ------------------------------------------------------------------ status
+def status() -> None:
+    copies = _leftoff_copies()
+    ledger = read_json(LEDGER).get("records", [])
+    print(f"agent-sync {VERSION}")
+    print(f"Codex -> Claude: {len(copies)} Codex chats mirrored as Claude sessions (state: {LEFTOFF_STATE})")
+    print(f"Claude -> Codex: {len(ledger)} Claude sessions imported into Codex (ledger: {LEDGER})")
+    picked, why = claude_candidates()
+    print(f"Pending Claude -> Codex: {len(picked)}; skipped {why}")
+    if LOG.exists():
+        print("Last log lines:")
+        print("".join(LOG.read_text().splitlines(keepends=True)[-8:]), end="")
+
+
+def main() -> int:
+    global QUIET
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    QUIET = "--quiet" in flags
+    dry = "--dry-run" in flags
+    cmd = args[0] if args else "sync"
+    if cmd == "dashboard":
+        os.execv(PY, [PY, str(DASHBOARD)] + (["--open"] if "--no-open" not in flags else []))
+    if cmd == "version":
+        print(f"agent-sync {VERSION}")
+        return 0
+    if cmd == "config":
+        print(f"{CONFIG_PATH}{'' if CONFIG_PATH.exists() else ' (not created yet: defaults)'}")
+        print(json.dumps(CONFIG, indent=2))
+        return 0
+    if cmd == "import-folder" and len(args) > 1:
+        return import_folder(args[1], dry)
+    if cmd == "list":
+        return list_chats(" ".join(args[1:]))
+    if cmd in ("open-claude", "open-codex") and len(args) > 1:
+        return open_in(cmd.split("-")[1], args[1])
+    if cmd == "status":
+        status()
+        return 0
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "sync.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log("another agent-sync run holds the lock; exiting")
+            return 0
+        if cmd in ("sync", "to-claude"):
+            to_claude(dry)
+        if cmd in ("sync", "to-codex"):
+            to_codex(dry)
+        if cmd == "skills" or (cmd == "sync" and CONFIG["skills"]):
+            sync_skills(dry)
+        if cmd == "instructions" or (cmd == "sync" and CONFIG["instructions"]):
+            sync_instructions(dry)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
