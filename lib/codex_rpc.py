@@ -92,7 +92,7 @@ def main():
                 note(line.strip())
 
     try:
-        send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "agent-sync", "title": "agent-sync", "version": "0.1.0"}, "capabilities": {"experimentalApi": True}}})
+        send({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "agent-sync", "title": "agent-sync", "version": "1.0.0"}, "capabilities": {"experimentalApi": True}}})
         init = wait(1, 60)
         if "error" in init:
             raise SystemExit(json.dumps(init))
