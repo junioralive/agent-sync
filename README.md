@@ -42,6 +42,11 @@ to the same chat on the other side, within minutes.
 Everything runs on your machine. agent-sync has no accounts, no telemetry, makes no network
 requests of its own and stores no passwords or keys.
 
+It works with the **Codex app and Codex CLI** from OpenAI, and the **Claude Code CLI and the
+Claude desktop app** from Anthropic. Use it to move a conversation from Codex to Claude Code (or
+back), keep one chat history across both coding agents, or switch tools when one hits a usage
+limit, without starting over.
+
 ## Features
 
 <table>
@@ -254,6 +259,16 @@ at any time to change them; it keeps everything else.
 - **Linux** is not supported yet.
 
 ## FAQ
+
+<details>
+<summary><b>Can I move a Codex conversation to Claude Code, or a Claude Code chat to Codex?</b></summary>
+<br>
+
+Yes, that is what agent-sync does. Every Codex chat appears in Claude Code with its full history,
+and every Claude Code chat appears in Codex. You do not export or paste anything: keep working in
+whichever app you like, and new messages follow you to the other one.
+
+</details>
 
 <details>
 <summary><b>Does agent-sync send my chats anywhere?</b></summary>
