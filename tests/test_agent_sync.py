@@ -123,6 +123,73 @@ class FreshCopyTests(unittest.TestCase):
         self.assertFalse(T.codex_twin_mirrored("abc-thread"))
 
 
+class SkippedUpdateTests(unittest.TestCase):
+    """When Codex quietly ignores an update to its copy, the next sync makes a fresh copy."""
+    def setUp(self):
+        self.chat = write_session(T.CLAUDE / "projects/-skipped/skipped-chat.jsonl", [user("hello"), assistant("hi")])
+        os.utime(self.chat, (1000, 1000))
+        T.LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        self.record = {"source_path": str(self.chat), "imported_thread_id": "thread-1",
+                       "source_modified_at": 1, "imported_at": 0, "content_sha256": "x"}
+        T.LEDGER.write_text(json.dumps({"records": [self.record]}))
+        T.SKIPPED.unlink(missing_ok=True)
+
+    def tearDown(self):
+        self.chat.unlink(missing_ok=True)
+        T.LEDGER.unlink(missing_ok=True)
+        T.SKIPPED.unlink(missing_ok=True)
+
+    def mine(self):
+        picked, why = T.claude_candidates()
+        return [p for p in picked if p["path"] == str(self.chat)], why
+
+    def test_ignored_update_leads_to_a_fresh_copy(self):
+        picked, _ = self.mine()
+        self.assertEqual(len(picked), 1)
+        self.assertNotIn("refresh", picked[0])
+        T.note_skipped_updates(picked, set(), "[]", {str(self.chat): self.record})
+        picked, why = self.mine()
+        self.assertEqual(picked[0].get("refresh"), "thread-1")
+        self.assertEqual(why["fresh_copy"], 1)
+
+    def test_refused_fresh_copy_waits_until_the_chat_changes(self):
+        T.note_skipped_updates(self.mine()[0], set(), "[]", {str(self.chat): self.record})
+        T.note_skipped_updates(self.mine()[0], set(), "[]", {})
+        picked, why = self.mine()
+        self.assertEqual(picked, [])
+        self.assertEqual(why["codex_refused"], 1)
+        os.utime(self.chat, (2000, 2000))
+        self.assertEqual(self.mine()[0][0].get("refresh"), "thread-1")
+
+    def test_success_or_reported_failure_clears_the_mark(self):
+        T.note_skipped_updates(self.mine()[0], set(), "[]", {str(self.chat): self.record})
+        T.note_skipped_updates(self.mine()[0], {str(self.chat)}, "[]", {})
+        self.assertEqual(self.mine()[0][0].get("refresh"), None)
+
+    def test_new_chats_are_not_marked(self):
+        T.note_skipped_updates(self.mine()[0], set(), "[]", {})
+        self.assertEqual(T.read_json(T.SKIPPED), {})
+
+
+class ArchiveLaterTests(unittest.TestCase):
+    """A replaced Codex copy that is open in Codex is archived by a later sync."""
+    def run_archive(self, rc, out=""):
+        from unittest import mock
+        res = T.subprocess.CompletedProcess([], rc, out, "")
+        with mock.patch.object(T, "codex_rpc", return_value=res):
+            return T.archive_codex_copy("old-thread")
+
+    def test_open_copy_is_retried_until_archived(self):
+        T.ARCHIVE_LATER.unlink(missing_ok=True)
+        self.assertFalse(self.run_archive(1, "thread old-thread already has an active writer"))
+        self.assertIn("old-thread", T.read_json(T.ARCHIVE_LATER))
+        self.assertTrue(self.run_archive(0))
+        self.assertEqual(T.read_json(T.ARCHIVE_LATER), {})
+
+    def test_already_archived_counts_as_done(self):
+        self.assertTrue(self.run_archive(1, "no rollout found for thread id old-thread"))
+
+
 class AutoSidebarTests(unittest.TestCase):
     """New chats go into the Claude sidebar; chats that existed when the setting was turned on do not."""
     def setUp(self):

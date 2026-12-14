@@ -56,6 +56,8 @@ LEFTOFF_STATE = STATE_DIR / "leftoff-imports.json"
 UPSTREAM_LEFTOFF_STATE = HOME / ".local/state/leftoff/imports.json"
 LEDGER = CODEX / "external_agent_session_imports.json"
 REPLACED = STATE_DIR / "codex-replaced-imports.json"  # Codex copies agent-sync replaced with fresh ones
+SKIPPED = STATE_DIR / "codex-skipped-updates.json"  # Claude chats whose update Codex ignored without an error
+ARCHIVE_LATER = STATE_DIR / "codex-archive-later.json"  # replaced Codex copies that were open in Codex
 PY = sys.executable or "python3"
 
 DEFAULT_CONFIG = {
@@ -283,7 +285,9 @@ def claude_candidates() -> tuple[list[dict], dict]:
     ledger = {r.get("source_path"): r for r in read_json(LEDGER).get("records", []) if isinstance(r, dict)}
     copies = _leftoff_copies()
     now = time.time()
-    picked, why = [], {"unchanged": 0, "leftoff_copy": 0, "recent": 0, "empty": 0, "fresh_copy": 0, "codex_replies_pending": 0}
+    skipped = read_json(SKIPPED)
+    picked, why = [], {"unchanged": 0, "leftoff_copy": 0, "recent": 0, "empty": 0, "fresh_copy": 0,
+                       "codex_replies_pending": 0, "codex_refused": 0}
     for path in sorted((CLAUDE / "projects").glob("*/*.jsonl")):
         try:
             st = path.stat()
@@ -304,6 +308,13 @@ def claude_candidates() -> tuple[list[dict], dict]:
                 continue
             if not codex_twin_mirrored(twin):
                 why["codex_replies_pending"] += 1  # Codex replies not in this chat yet (open in Claude?)
+                continue
+            refresh = twin
+        elif twin and str(path) in skipped:
+            # Codex ignored the last update to its copy (it does that when the copy no longer matches
+            # the start of this chat, e.g. after it was opened in Codex). Give Codex a fresh copy.
+            if skipped[str(path)].get("fresh_copy_failed_at") == st.st_mtime_ns:
+                why["codex_refused"] += 1  # a fresh copy was refused too; try again once the chat changes
                 continue
             refresh = twin
         if _is_unused_copy(path, copies.get(sid)):
@@ -347,13 +358,42 @@ def _backup_ledger() -> None:
         old.unlink()
 
 
+def _save_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def archive_codex_copy(thread_id: str) -> bool:
+    """Archive a replaced Codex copy. One that is open in Codex is archived by a later sync."""
+    a = codex_rpc("thread/archive", {"threadId": thread_id}, drain=2)
+    later = read_json(ARCHIVE_LATER)
+    done = a.returncode == 0 or "no rollout found" in (a.stdout + a.stderr)
+    if done:
+        later.pop(thread_id, None)
+    else:
+        later.setdefault(thread_id, int(time.time()))
+    _save_json(ARCHIVE_LATER, later)
+    return done
+
+
+def retry_archives() -> None:
+    for thread_id in list(read_json(ARCHIVE_LATER)):
+        if archive_codex_copy(thread_id):
+            log(f"to-codex: old copy {thread_id} archived now that it is closed in Codex")
+
+
 def to_codex(dry_run: bool) -> None:
+    if not dry_run:
+        retry_archives()
     picked, why = claude_candidates()
     log(f"to-codex: {len(picked)} to import; skipped {why}")
     if not picked or dry_run:
         for p in picked:
             log(f"  would {'make a fresh copy of' if p.get('refresh') else 'import'}: {p['title']!r} ({p['path']})")
         return
+    before = {r.get("source_path"): r for r in read_json(LEDGER).get("records", []) if isinstance(r, dict)}
     refresh = {p["path"]: p["refresh"] for p in picked if p.get("refresh")}
     removed = {}
     if refresh:
@@ -384,17 +424,41 @@ def to_codex(dry_run: bool) -> None:
             log(f"  failure: {json.dumps(fail)[:400]}")
     else:
         log(f"to-codex: no completion event (rc={r.returncode}) {r.stderr[-400:]!r}")
+    if done:
+        failed = json.dumps(res["failures"])
+        note_skipped_updates(picked, ok, failed, before)
     for path, old in refresh.items():
         if path in ok:
-            a = codex_rpc("thread/archive", {"threadId": old}, drain=2)
             log(f"to-codex: fresh copy of {Path(path).stem} in Codex; old copy {old} "
-                f"{'archived' if a.returncode == 0 else 'left in place (archive failed)'}")
+                f"{'archived' if archive_codex_copy(old) else 'is open in Codex and will be archived once it is closed'}")
         elif path in removed:  # the new copy was not made: put the old record back
             data = read_json(LEDGER)
             if not any(x.get("source_path") == path for x in data.get("records", [])):
                 data.setdefault("records", []).append(removed[path])
                 _write_ledger(data)
             log(f"to-codex: fresh copy of {Path(path).stem} failed; kept the old one")
+
+
+def note_skipped_updates(picked: list[dict], ok: set, failed: str, before: dict) -> None:
+    """Remember chats whose update Codex ignored. Codex reports neither a success nor a failure
+    when it will not add to its existing copy, so the next sync makes a fresh copy instead."""
+    skipped = read_json(SKIPPED)
+    for p in picked:
+        path = p["path"]
+        if path in ok or json.dumps(path)[1:-1] in failed:
+            skipped.pop(path, None)
+            continue
+        try:
+            mtime = Path(path).stat().st_mtime_ns
+        except OSError:
+            skipped.pop(path, None)
+            continue
+        if p.get("refresh"):
+            skipped[path] = {"fresh_copy_failed_at": mtime}
+        elif (before.get(path) or {}).get("imported_thread_id"):
+            skipped[path] = {"since": int(time.time())}
+            log(f"to-codex: Codex ignored the update to {Path(path).stem}; it gets a fresh copy next sync")
+    _save_json(SKIPPED, skipped)
 
 
 # ------------------------------------------------------------------ skills
